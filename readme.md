@@ -2,19 +2,39 @@
 
 ## QuinLED theater-lighting development fork
 
-This checkout targets **QuinLED An-Penta-Plus with analog RGB+CCT strips**. Version `0.0.5-quinled.3-alpha1` is an **alpha for on-site testing, not a physically qualified stable release**. The existing build environment name, `esp32-wled-esp32-ota-quinled-rgbw`, is retained for the update workflow; fresh installations now default to analog output and one logical color zone. Existing saved hardware and network settings are retained.
+This checkout targets **QuinLED An-Penta-Plus with analog RGB+CCT strips**. The development build is `0.0.5-quinled.4-alpha1`. The revision skips to `.4` because the updater in `.3-alpha1` cannot distinguish another alpha or a stable build of `.3`. Fresh installations use one analog color zone. Existing hardware, calibration and network settings carry over.
 
-To install the alpha on an existing controller, open Settings, choose **Include Pre-releases** in the firmware update channel, then **Check** and **Install Update**. For manual web updates, use the release asset beginning with `OTA_`; the `factory.bin` image is for initial USB flashing. After reboot, open **Light calibration**. The new color engine activates only when its guide is saved.
+For a published alpha, open Settings, choose **Include Pre-releases**, then **Check** and **Install Update**. For manual web updates use the asset beginning with `OTA_`. The `factory.bin` image is for initial USB flashing. **Light calibration** shows whether the guided profile is active. Previously saved guided profiles stay active without recalibration.
 
 Owner clarification (October 30, 2026): calibration will be done **by eye**. The installation uses two An-Penta-Plus controllers; the Dig-Unos are retired. Strip length is estimated at **about 6 feet (1.8 m) per lamp**, pending an on-site check. Treat this length as provisional, not as a verified electrical-load measurement. The guided visual workflow below is the intended calibration method.
 
 Open **Light calibration** from Settings (device path `/analog-calibration.html`). The guide checks the five emitters, balances RGB neutral, compares the white pair against that reference, then tests the combined output and a 16-bit shadow ramp. Adjustments are temporary until **Save calibration & finish**. Stop/discard restores normal operation; incoming UDP color is ignored during a preview, with a 15-second expiry if the page disconnects. Calibration saving changes only the analog profile, leaving Ethernet, Wi-Fi, and standby settings intact.
 
-Saving the guide activates a new analog color engine. It decodes the AnimeJaNai addon's gamma-2.2 RGB16 input once, extracts shared white and applies emitter trims in linear light, and quantizes the final channels to PWM. Playback brightness and per-lamp distance gains remain in the addon. PWM remains about **19.531 kHz at native 12-bit resolution**, with the ESP32's four fractional duty bits providing finer average brightness. This is not native 16-bit PWM. Existing profiles keep the earlier mixing behavior until the guide is saved. White share defaults to zero until the white LEDs have been matched; visual calibration does not establish measured color accuracy or an exact CCT.
+Saving the guide activates the analog color engine. It decodes the AnimeJaNai addon's gamma-2.2 RGB16 input once, extracts shared white and applies emitter trims in linear light, and quantizes the final channels to PWM. Default PWM remains **19,531 Hz at native 12-bit resolution**. The ESP32’s four fractional duty bits provide finer average brightness. Older non-guided calibrations keep the earlier mixing behavior until the guide is saved.
 
-The rewrite addresses encoded-domain white mixing (a 50/50 white split at gamma 2.2 previously produced only about 44% of the unsplit duty), inconsistent browser/device previews, and coarse intermediate white weights. It does not replace the network protocols, OTA implementation, or stream-timeout behavior: after 6.5 seconds without a stream, the saved standby color or standby-off setting returns.
+**Playback brightness** belongs in Theater Lighting, including each lamp’s balance. In Settings, **16-bit RGB playback brightness** defaults to **AnimeJaNai controls playback**. On a new analog RGB16 DDP stream, the first complete frame at offset zero starts with a 255/255 controller multiplier. A zero multiplier stays black until raised. Choose **Start at the controller brightness** if your sender expects the old behavior. Brightness-only commands during playback take effect on the next packet. After 6.5 seconds without video the controller restores the saved standby brightness and color or standby-off setting.
 
-Current upstream was checked through `f83984b` (0.0.5, August 31, 2026). Its core now comes from the [proprietary Hyperk-Backend binary releases](https://github.com/awawa-dev/Hyperk-Backend), so this fork keeps its editable base instead of importing that backend. The color design follows [linear-light mixing](https://www.w3.org/TR/css-color/#interpolation-space), [emitter output correction](https://esphome.io/components/light/rgbww/#color-correction), and the [An-Penta-Plus PWM limits](https://quinled.info/quinled-an-penta-plus-capabilities/).
+### Checking both lamps by eye
+
+Use the same projector and room settings on both sides. Keep an existing guided profile as a baseline. **Saved** and **Draft** compare the same test with different profiles. Editing a trim returns to Draft. Saving always writes the draft for this lamp.
+
+1. Check each raw channel. To check the darkest levels, start at zero, increase one step at a time and record the first level you can repeatedly see on the wall. Recording a level leaves correction off.
+2. Balance RGB against neutral gray. Check 0.25%, 0.5% and 3% as well as your usual brightness. The test controls are temporary. For a 25% playback test on a lamp with 50% balance, enter 25% and 0.50 to get 12.5%.
+3. Alternate between RGB and the white pair, adjust warm share and brightness, then trim warm and cool separately if needed. Sweep white share to look for a tint or brightness change. Leave playback white share at zero if the whites cannot be matched.
+4. Compare the Theater Lighting neutral, warm and cool references, skin tones and dark scenes. Run the shadow ramp and fade the selected scene. Stop to return to standby, discard to restore the saved profile, or save to activate your changes. Test actual playback on both lamps.
+
+### Experimental settings
+
+All four are **off by default**, including after upgrading from an older guided profile. Change one at a time in step 4.
+
+- **13-bit PWM** uses 9,765 Hz. Listen for noise, inspect dim fades and recheck first-visible levels after changing frequency.
+- **Playback interpolation** blends consecutive frames over 10–20 ms. It can add lag. Evaluate it with live video after saving.
+- **Recorded shadow levels** lift nonzero channel values, tapering to no correction by 5%. Leave off unless repeatable measurements improve the ramp.
+- **Measured RGB correction** applies a 3 × 3 linear-light matrix before white extraction. Leave it at identity and disabled for calibration by eye. A visual match cannot establish measured accuracy or an exact color temperature.
+
+Settings are verified before replacing the previous configuration. If a save is interrupted, the controller can recover the last working copy on boot. Factory reset removes both copies.
+
+This fork keeps its editable base and adopts the periodic Wi-Fi recovery check from [upstream 0.0.6](https://github.com/awawa-dev/Hyperk/releases/tag/0.0.6). An ESP32 station retries a lost connection every 10 seconds. Setup AP mode and active Ethernet are excluded. The color design follows [linear-light mixing](https://www.w3.org/TR/css-color/#interpolation-space), [emitter output correction](https://esphome.io/components/light/rgbww/#color-correction), and the [An-Penta-Plus PWM limits](https://quinled.info/quinled-an-penta-plus-capabilities/).
 
 Native regression checks (also in CI):
 
@@ -23,9 +43,12 @@ g++ -std=c++17 -Wall -Wextra -Werror -Iinclude tests/analog_color_test.cpp -o an
 ./analog-color-test
 g++ -std=c++17 -Wall -Wextra -Werror -pthread -Itests/fakes -Iinclude tests/analog_calibration_test.cpp src/analog_calibration.cpp -o analog-calibration-test
 ./analog-calibration-test
+node tests/ota_test.cjs
 ```
 
-These check color math, PWM precision, and the preview lifecycle. They do not verify electrical waveforms, LED spectra, wall color, thermal load, or the actual controllers. The automatic release workflow remains in place and marks alpha versions as prereleases. Physical controller testing is still pending.
+The [build workflow](.github/workflows/build.yml) also runs playback and storage tests with simulated hardware and the build's ArduinoJson dependency. Physical testing is still needed for actual output, power interruption and wireless recovery.
+
+Branch pushes and manual runs build and test only. Publishing requires a new tag matching the `version` file exactly. Each release uses a fresh version. The workflow marks alpha, beta and RC builds as prereleases.
 
 ## Upstream project reference
 

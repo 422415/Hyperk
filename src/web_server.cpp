@@ -50,6 +50,7 @@
 #include "ota.h"
 #include "analog_demo.h"
 #include "analog_calibration.h"
+#include "analog_profile.h"
 #include <cstdlib>
 
 namespace {
@@ -61,13 +62,10 @@ namespace {
 void setupStaticHandlers(AsyncWebServer& server);
 
 namespace {
-    void writeAnalogProfile(JsonObject target, const AnalogColor::Profile& p) {
-        target["red"] = p.red;
-        target["green"] = p.green;
-        target["blue"] = p.blue;
-        target["whiteLevel"] = p.whiteLevel;
-        target["warmFraction"] = p.warmFraction;
-        target["whiteMix"] = p.whiteMix;
+    bool saveSettings(AsyncWebServerRequest* request, const AppConfig& cfg) {
+        if (Config::saveConfig(cfg)) return true;
+        request->send(500, mime_text_plain, "Could not save settings to device storage. Previous settings kept.");
+        return false;
     }
 
     bool readCalibrationNumber(AsyncWebServerRequest* request, const char* name,
@@ -90,7 +88,7 @@ void setupWebServer(AsyncWebServer& server) {
         doc["supported"] = Config::cfg.led.type == LedType::ANALOG_RGBCCT;
         doc["enabled"] = Config::cfg.led.analogCalibrationEnabled;
         doc["previewActive"] = AnalogCalibration::active();
-        writeAnalogProfile(doc["profile"].to<JsonObject>(), Config::cfg.led.analog);
+        AnalogColor::writeProfile(doc["profile"].to<JsonObject>(), Config::cfg.led.analog);
         auto* response = request->beginResponseStream(mime_application_json);
         serializeJson(doc, *response);
         request->send(response);
@@ -111,8 +109,14 @@ void setupWebServer(AsyncWebServer& server) {
         if (action != "preview" && action != "save") {
             request->send(400, mime_text_plain, "Unknown calibration action"); return;
         }
-        AnalogColor::Profile p;
-        if (!readCalibrationNumber(request, "red", p.red) ||
+        AnalogColor::Profile p = Config::cfg.led.analog;
+        if (request->hasParam("profile", true)) {
+            JsonDocument data;
+            if (deserializeJson(data, request->getParam("profile", true)->value()) ||
+                !AnalogColor::readProfile(data.as<JsonObjectConst>(), p)) {
+                request->send(400, mime_text_plain, "Invalid calibration values"); return;
+            }
+        } else if (!readCalibrationNumber(request, "red", p.red) ||
             !readCalibrationNumber(request, "green", p.green) ||
             !readCalibrationNumber(request, "blue", p.blue) ||
             !readCalibrationNumber(request, "whiteLevel", p.whiteLevel) ||
@@ -124,15 +128,13 @@ void setupWebServer(AsyncWebServer& server) {
             AppConfig cfg = Config::cfg;
             cfg.led.analog = p;
             cfg.led.analogCalibrationEnabled = true;
-            if (!Config::saveConfig(cfg)) {
-                request->send(500, mime_text_plain, "Could not save calibration to device storage"); return;
-            }
+            if (!saveSettings(request, cfg)) return;
             AnalogCalibration::stop();
             managerScheduleApplyConfig();
             request->send(200, mime_application_json, "{\"status\":\"saved\"}"); return;
         }
         float pattern, level, r, g, b;
-        if (!readCalibrationNumber(request, "pattern", pattern, 8) || pattern != std::floor(pattern) ||
+        if (!readCalibrationNumber(request, "pattern", pattern, 11) || pattern != std::floor(pattern) ||
             !readCalibrationNumber(request, "level", level) ||
             !readCalibrationNumber(request, "r", r, 65535) ||
             !readCalibrationNumber(request, "g", g, 65535) ||
@@ -220,7 +222,7 @@ void setupWebServer(AsyncWebServer& server) {
                 }
             }
             cfg.wifi.password = request->getParam("pass", true)->value();
-            Config::saveConfig(cfg);
+            if (!saveSettings(request, cfg)) return;
             
             AsyncWebServerResponse *response = request->beginResponse(200, mime_text_html, 
                 "<html><head><meta name='viewport' content='width=device-width, initial-scale=1'></head>"
@@ -297,7 +299,7 @@ void setupWebServer(AsyncWebServer& server) {
             if (cfg.wifi.ssid.equalsIgnoreCase(ssid)) {
                 cfg.wifi.ssid = "";
                 cfg.wifi.password = "";
-                Config::saveConfig(cfg);
+                if (!saveSettings(request, cfg)) return;
                 managerScheduleReboot(1000);
                 request->send(200, mime_application_json, "{\"status\":\"reboot\"}");
             } else {
@@ -367,6 +369,8 @@ void setupWebServer(AsyncWebServer& server) {
         if (request->hasParam("g", true)) cfg.led.g = constrain(request->getParam("g", true)->value().toInt(), 0, 255);
         if (request->hasParam("b", true)) cfg.led.b = constrain(request->getParam("b", true)->value().toInt(), 0, 255);
         cfg.led.standbyOff = request->hasParam("standbyOff", true);
+        if (request->hasParam("addonBrightness", true))
+            cfg.led.addonBrightness = request->getParam("addonBrightness", true)->value() == "1";
         if (request->hasParam("effect", true)) cfg.led.effect = request->getParam("effect", true)->value().toInt();
 
         if (request->hasParam("calGain", true)) cfg.led.calibration.gain = constrain(request->getParam("calGain", true)->value().toInt(), 0, 255);
@@ -429,7 +433,7 @@ void setupWebServer(AsyncWebServer& server) {
             needsRestart = true;
         }
 
-        Config::saveConfig(cfg);
+        if (!saveSettings(request, cfg)) return;
 
         if (needsRestart) {
             request->send(200, mime_application_json, "{\"status\":\"reboot\"}");
@@ -444,6 +448,9 @@ void setupWebServer(AsyncWebServer& server) {
 
     // Raw RGBW channel test
     server.on("/api/test_color", HTTP_POST, [](AsyncWebServerRequest *request) {
+        if (AnalogDemo::active()) {
+            request->send(409, mime_text_plain, "Stop the demo first"); return;
+        }
         if (AnalogCalibration::active()) {
             request->send(409, mime_text_plain, "Stop the calibration preview first"); return;
         }
@@ -477,6 +484,9 @@ void setupWebServer(AsyncWebServer& server) {
 
     // Corrected RGBW test using current unsaved tuning values
     server.on("/api/test_corrected_color", HTTP_POST, [](AsyncWebServerRequest *request) {
+        if (AnalogDemo::active()) {
+            request->send(409, mime_text_plain, "Stop the demo first"); return;
+        }
         if (AnalogCalibration::active() || (Config::cfg.led.type == LedType::ANALOG_RGBCCT && Config::cfg.led.analogCalibrationEnabled)) {
             request->send(409, mime_text_plain, "Use the guided Analog Calibration page"); return;
         }
@@ -559,6 +569,7 @@ void setupWebServer(AsyncWebServer& server) {
         led["relay-inverted"]  = cfg.led.relay.inverted;
 
         led["numLeds"]  = cfg.led.numLeds;
+        led["addonBrightness"] = cfg.led.addonBrightness;
         led["calGain"]  = cfg.led.calibration.gain;
         led["calRed"]   = cfg.led.calibration.red;
         led["calGreen"] = cfg.led.calibration.green;

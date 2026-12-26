@@ -26,26 +26,58 @@
 */
 
 #include "storage.h"
+#include "analog_profile.h"
 #include <LittleFS.h>
+#if defined(ARDUINO_ARCH_ESP32)
+#include <esp_partition.h>
+#endif
+
+namespace {
+    constexpr auto backupPath = CONFIG_FILE ".bak";
+    constexpr auto pendingPath = CONFIG_FILE ".tmp";
+    bool mounted = false;
+    bool primaryValid = false;
+
+    #if defined(ARDUINO_ARCH_ESP32)
+    // LittleFS uses the partition labelled "spiffs" on these boards. A mount
+    // failure is only safe to auto-format on a completely erased partition.
+    bool erasedPartition() {
+        const auto* partition = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "spiffs");
+        if (!partition) return false;
+        uint8_t bytes[256];
+        for (size_t offset = 0; offset < partition->size; offset += sizeof(bytes)) {
+            if (esp_partition_read(partition, offset, bytes, sizeof(bytes)) != ESP_OK) return false;
+            for (uint8_t byte : bytes) if (byte != 0xff) return false;
+        }
+        return true;
+    }
+    #endif
+
+    bool readConfigFile(const char* path, JsonDocument& doc, size_t expectedSize = 0) {
+        File file = LittleFS.open(path, "r");
+        if (!file || (expectedSize && file.size() != expectedSize)) return false;
+        return !deserializeJson(doc, file) && doc["wifi"].is<JsonObject>() && doc["led"].is<JsonObject>();
+    }
+}
 
 namespace Storage {
+    bool begin() {
+        mounted = LittleFS.begin();
+        #if defined(ARDUINO_ARCH_ESP32)
+            if (!mounted && erasedPartition()) mounted = LittleFS.format() && LittleFS.begin();
+        #else
+            if (!mounted) mounted = LittleFS.format() && LittleFS.begin();
+        #endif
+        return mounted;
+    }
 
     bool loadConfig(AppConfig& cfg) {
-        if (!LittleFS.exists(CONFIG_FILE)) {
-            Log::debug("No config file → creating default");
-            return saveConfig(cfg);
-        }
-
-        File file = LittleFS.open(CONFIG_FILE, "r");
         JsonDocument doc;
-        DeserializationError err = deserializeJson(doc, file);
-        file.close();
-
-        if (err) {            
-            LittleFS.format();
-            LittleFS.begin();
-            Log::debug("JSON parse error → creating default");
-            return saveConfig(cfg);
+        primaryValid = readConfigFile(CONFIG_FILE, doc);
+        if (!primaryValid) {
+            if (!LittleFS.exists(CONFIG_FILE) && !LittleFS.exists(backupPath)) return saveConfig(cfg);
+            if (!readConfigFile(backupPath, doc)) return false;
+            Log::debug("Using previous saved settings");
         }
 
         cfg.wifi.ssid     = doc["wifi"]["ssid"] | "";
@@ -80,6 +112,7 @@ namespace Storage {
         cfg.led.g          = doc["led"]["g"] | 32;
         cfg.led.b          = doc["led"]["b"] | 8;
         cfg.led.standbyOff = doc["led"]["standbyOff"] | false;
+        cfg.led.addonBrightness = doc["led"]["addonBrightness"] | true;
         cfg.led.effect     = doc["led"]["effect"] | 0;
 
         cfg.led.output.red        = doc["output"]["red"]        | cfg.led.output.red;
@@ -104,14 +137,9 @@ namespace Storage {
         cfg.led.output.analogDither = doc["output"]["analogDither"] | cfg.led.output.analogDither;
 
         const JsonObject analog = doc["analogCalibration"].as<JsonObject>();
-        cfg.led.analog.red = analog["red"] | 1.0f;
-        cfg.led.analog.green = analog["green"] | 1.0f;
-        cfg.led.analog.blue = analog["blue"] | 1.0f;
-        cfg.led.analog.whiteLevel = analog["whiteLevel"] | 1.0f;
-        cfg.led.analog.warmFraction = analog["warmFraction"] | 0.0f;
-        cfg.led.analog.whiteMix = analog["whiteMix"] | 0.0f;
-        cfg.led.analogCalibrationEnabled = (analog["version"] | 0) == 2 && AnalogColor::valid(cfg.led.analog);
-        if (!AnalogColor::valid(cfg.led.analog)) cfg.led.analog = AnalogColor::Profile{};
+        cfg.led.analogCalibrationEnabled = (analog["version"] | 0) == 2 &&
+            AnalogColor::readProfile(analog, cfg.led.analog);
+        if (!cfg.led.analogCalibrationEnabled) cfg.led.analog = AnalogColor::Profile{};
 
         cfg.led.calibration.gain  = doc["calibration"]["gain"]  | 0xFF;
         cfg.led.calibration.red   = doc["calibration"]["red"]   | 0xA0;
@@ -122,6 +150,7 @@ namespace Storage {
     }
 
     bool saveConfig(const AppConfig& cfg) {
+        if (!mounted) return false;
         JsonDocument doc;
 
         doc["wifi"]["ssid"]     = cfg.wifi.ssid;
@@ -146,6 +175,7 @@ namespace Storage {
         doc["led"]["g"]          = cfg.led.g;
         doc["led"]["b"]          = cfg.led.b;
         doc["led"]["standbyOff"] = cfg.led.standbyOff;
+        doc["led"]["addonBrightness"] = cfg.led.addonBrightness;
         doc["led"]["effect"]     = cfg.led.effect;
 
         doc["output"]["red"]        = cfg.led.output.red;
@@ -171,38 +201,43 @@ namespace Storage {
 
         JsonObject analog = doc["analogCalibration"].to<JsonObject>();
         analog["version"] = cfg.led.analogCalibrationEnabled ? 2 : 0;
-        analog["red"] = cfg.led.analog.red;
-        analog["green"] = cfg.led.analog.green;
-        analog["blue"] = cfg.led.analog.blue;
-        analog["whiteLevel"] = cfg.led.analog.whiteLevel;
-        analog["warmFraction"] = cfg.led.analog.warmFraction;
-        analog["whiteMix"] = cfg.led.analog.whiteMix;
+        AnalogColor::writeProfile(analog, cfg.led.analog);
 
         doc["calibration"]["gain"]  = cfg.led.calibration.gain;
         doc["calibration"]["red"]   = cfg.led.calibration.red;
         doc["calibration"]["green"] = cfg.led.calibration.green;
         doc["calibration"]["blue"]  = cfg.led.calibration.blue;
 
-        File file = LittleFS.open(CONFIG_FILE, "w");
+        if (doc.overflowed()) return false;
+        const size_t expectedSize = measureJson(doc);
+        File file = LittleFS.open(pendingPath, "w");
         if (!file) return false;
-        serializeJson(doc, file);
+        const size_t written = serializeJson(doc, file);
         file.flush();
         file.close();
 
-        #ifdef DEBUG_LOG
-            String output;
-            serializeJson(doc, output);
-            Log::debug("Saving config: ", output);
-        #endif
+        if (written != expectedSize || !readConfigFile(pendingPath, doc, expectedSize)) {
+            LittleFS.remove(pendingPath);
+            return false;
+        }
 
+        // If power fails between renames, the previous settings are in .bak.
+        // Never rotate a damaged primary over the copy we recovered from.
+        if (primaryValid) {
+            if (!LittleFS.rename(CONFIG_FILE, backupPath)) return false;
+            primaryValid = false;
+        }
+        if (!LittleFS.rename(pendingPath, CONFIG_FILE)) return false;
+        primaryValid = true;
         return true;
     }
 
     bool factoryReset() {
-        if (LittleFS.exists(CONFIG_FILE)) {
-            return LittleFS.remove(CONFIG_FILE);
+        if (!mounted) return LittleFS.format();
+        for (auto path : {pendingPath, backupPath, CONFIG_FILE}) {
+            if (LittleFS.exists(path) && !LittleFS.remove(path)) return false;
         }
-
+        primaryValid = false;
         return true;
     }
 };

@@ -1,0 +1,192 @@
+#include <cassert>
+#include <iostream>
+#include "WiFiUdp.h"
+#include "driver/ledc.h"
+#include "soc/ledc_struct.h"
+#include "analog_calibration.h"
+#include "analog_demo.h"
+#include "leds.h"
+#include "manager.h"
+#include "udp_receiver.h"
+#include "volatile_state.h"
+
+AppConfig settings;
+namespace Config { const AppConfig& cfg = settings; }
+namespace Mdns { void endMDNS() {} }
+bool rebooted = false;
+void rebootDevice() { rebooted = true; }
+
+uint32_t duty(unsigned channel) { return LEDC.channel_group[0].channel[channel].duty.duty; }
+void send(void (*handler)(WiFiUDP&), std::vector<uint8_t> packet) {
+    WiFiUDP udp{packet};
+    handler(udp);
+    assert(!udp.parsePacket());
+}
+const std::vector<uint8_t> blue16 = {0x41,1,0x0c,1,0,0,0,0,0,6,0,0,0,0,255,255};
+const std::vector<uint8_t> blue8  = {0x41,1,0x0b,1,0,0,0,0,0,3,0,0,255};
+
+void checkPlayback(bool off) {
+    settings.led.standbyOff = off;
+    Leds::applyLedConfig();
+    managerLoop();
+    assert(duty(0) == (off ? 0u : 16380u));
+    send(handleDDP, blue16);
+    assert(duty(2) == 16380 && Volatile::state.live && Volatile::state.relayEnabled);
+    const auto writes = relayWrites;
+    nowMs += 250;
+    Volatile::updateBrightness(255);
+    managerLoop();
+    assert(Volatile::state.live && Volatile::state.relayEnabled);
+    assert(duty(0) == 0 && duty(2) == 16380 && relayWrites == writes);
+    send(handleDDP, blue16);
+    assert(duty(2) == 65520);
+
+    const auto frames = stats.renderedFrames;
+    Volatile::updateBrightness(127);
+    managerLoop();
+    assert(stats.renderedFrames == frames && duty(2) == 65520 && relayWrites == writes);
+    send(handleDDP, blue8);
+    assert(duty(2) == 32760);
+    // A packet can arrive ahead of the next manager loop.
+    Volatile::updateBrightness(63);
+    send(handleDDP, blue16);
+    managerLoop();
+    assert(duty(2) == 16380 && duty(0) == 0 && relayWrites == writes);
+
+    nowMs += 6499;
+    Volatile::updateBrightness(255);
+    managerLoop();
+    assert(Volatile::state.live && duty(2) == 16380);
+    ++nowMs;
+    managerLoop();
+    assert(!Volatile::state.live && Volatile::state.brightness == 63);
+    assert(Volatile::state.relayEnabled == !off && duty(2) == 0);
+    assert(duty(0) == (off ? 0u : 16380u));
+}
+
+void checkAddon() {
+    auto& led = settings.led;
+    led.addonBrightness = true;
+    led.standbyOff = true;
+    Leds::applyLedConfig();
+    managerLoop();
+    assert(selectedTimer.duty_resolution == 12 && selectedTimer.freq_hz == 19531);
+    auto partial = blue16;
+    partial[0] = 0x40;
+    send(handleDDP, partial);
+    managerLoop();
+    assert(!Volatile::state.live && Volatile::state.brightness == 63 && duty(2) == 0);
+    send(handleDDP, blue16);
+    assert(duty(2) == 65520 && Volatile::state.brightness == 255);
+    Volatile::updateBrightness(0);
+    send(handleDDP, blue16);
+    assert(duty(2) == 0 && Volatile::state.brightness == 0);
+    nowMs += 6500;
+    managerLoop();
+    assert(!Volatile::state.live && Volatile::state.brightness == 63);
+    send(handleDDP, blue8);
+    assert(duty(2) == 16380);
+
+    led.analog.precision = true;
+    led.analog.fadeMs = 16;
+    Leds::applyLedConfig();
+    managerLoop();
+    assert(selectedTimer.duty_resolution == 13 && selectedTimer.freq_hz == 9765);
+    nowMs = UINT32_MAX - 4;
+    send(handleDDP, blue16);
+    auto red = blue16;
+    red[10] = red[11] = 255;
+    red[14] = red[15] = 0;
+    send(handleDDP, red);
+    assert(duty(0) == 0 && duty(2) == 131056);
+    nowMs += 8;
+    managerLoop();
+    assert(duty(0) == 65529 && duty(2) == 65529);
+    send(handleDDP, blue16);
+    nowMs += 8;
+    managerLoop();
+    assert(duty(0) == 32764 && duty(2) > 98000);
+    nowMs += 8;
+    managerLoop();
+    assert(duty(0) == 0 && duty(2) == 131056);
+    Volatile::updateBrightness(0);
+    send(handleDDP, red);
+    assert(!duty(0) && !duty(2));
+
+    AnalogCalibration::preview({}, 8, 0.1f, 0, 0, 0);
+    managerLoop();
+    assert(selectedTimer.duty_resolution == 12 && !duty(2) && Volatile::state.relayEnabled);
+    const int writes = relayWrites;
+    nowMs += 4000;
+    managerLoop();
+    assert(duty(2) == 1966);
+    nowMs += 4000;
+    managerLoop();
+    assert(!duty(2) && relayWrites == writes);
+    AnalogCalibration::stop();
+    managerLoop();
+    assert(selectedTimer.duty_resolution == 13 && !Volatile::state.relayEnabled);
+}
+
+int main() {
+    auto& led = settings.led;
+    led.type = LedType::ANALOG_RGBCCT;
+    led.analogCalibrationEnabled = true;
+    led.relay.gpio = 1;
+    led.numLeds = 1;
+    led.brightness = 63;
+    assert(led.addonBrightness);
+    led.addonBrightness = false;
+    led.r = 255;
+    led.g = led.b = 0;
+    nowMs = 100;
+    checkPlayback(true);
+    nowMs = UINT32_MAX - 1000;
+    checkPlayback(false); // stream timeout crosses the 32-bit clock rollover
+
+    Volatile::updateBrightness(127);
+    managerLoop();
+    assert(duty(0) == 32760);
+    send(handleDDP, blue16);
+    Volatile::updateBrightness(255);
+    Volatile::updateStaticColor(0,255,0);
+    managerLoop();
+    assert(!Volatile::state.live && duty(1) == 65520 && duty(2) == 0);
+    send(handleDDP, blue8);
+    Volatile::updatePowerOn(false);
+    managerLoop();
+    assert(!Volatile::state.live && !Volatile::state.relayEnabled && duty(2) == 0);
+
+    send(handleDDP, blue16);
+    AnalogDemo::start(1, 3000);
+    nowMs += 1500;
+    managerLoop();
+    assert(duty(4) == 65520 && !Volatile::state.live);
+    send(handleDDP, blue16);
+    send(handleRealTime, {2,1,0,0,255});
+    send(handleRAW, {0,0,255});
+    assert(duty(2) == 0 && duty(4) == 65520 && !Volatile::state.live);
+    AnalogDemo::stop();
+    send(handleDDP, blue8);
+    managerLoop();
+    assert(duty(2) == 16380 && Volatile::state.live);
+
+    AnalogCalibration::preview({}, 4, 0.5f, 0, 0, 0);
+    managerLoop();
+    Volatile::updateBrightness(255);
+    send(handleDDP, blue16);
+    managerLoop();
+    assert(duty(1) == 32760 && duty(2) == 0);
+    AnalogCalibration::stop();
+    managerLoop();
+    assert(duty(0) == 16380 && !Volatile::state.live);
+    checkAddon();
+    nowMs = UINT32_MAX - 499;
+    managerScheduleReboot(500);
+    managerLoop();
+    assert(!rebooted);
+    nowMs += 500;
+    managerLoop();
+    assert(rebooted);
+    std::cout << "Live brightness, standby, rollover, demo and preview passed\n";
+}

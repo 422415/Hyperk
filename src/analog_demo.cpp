@@ -1,6 +1,7 @@
 #include "analog_demo.h"
 #include "config.h"
 #include "leds.h"
+#include "volatile_state.h"
 
 namespace
 {
@@ -107,6 +108,7 @@ namespace AnalogDemo
         _startedAt = millis();
         _lastRenderAt = 0;
         _active = true;
+        Volatile::updateStreamTimeout(0);
     }
 
     void stop()

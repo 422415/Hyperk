@@ -43,6 +43,21 @@ function buildFirmwareDownloadUrl(version, fileName) {
     return `${firmwareDownloadBaseUrl}/${encodeURIComponent(version)}/${encodeURIComponent(fileName)}`;
 }
 
+// The QuinLED revision belongs to the base version. Only a trailing
+// alpha/beta/rc marks a prerelease of that revision.
+function compareVersions(a, b) {
+    const parse = version => {
+        const match = /-(alpha|beta|rc)\.?(\d*)$/i.exec(version);
+        return match
+            ? [version.slice(0, match.index), match[1].toLowerCase(), Number(match[2])]
+            : [version, 'stable', 0];
+    };
+    const [baseA, stageA, numberA] = parse(a);
+    const [baseB, stageB, numberB] = parse(b);
+    return Math.sign(baseA.localeCompare(baseB, 'en', {numeric: true}) ||
+        stageA.localeCompare(stageB, 'en') || numberA - numberB);
+}
+
 async function checkFirmwareUpdates() {
     const statusArea = document.getElementById('ota_status_area');
     const statusText = document.getElementById('ota_status_text');
@@ -80,14 +95,14 @@ async function checkFirmwareUpdates() {
     }
 
     const allowPreRelease = (channel === 'testing');
-    const validReleases = releases.filter(r => allowPreRelease || !r.prerelease);
+    const validReleases = releases.filter(r => !r.draft && (allowPreRelease || !r.prerelease));
     
     if (validReleases.length === 0) {
         statusText.innerText = "No suitable releases found on this channel.";
         return;
     }
 
-    const latest = validReleases[0];
+    const latest = validReleases.reduce((a, b) => compareVersions(a.tag_name, b.tag_name) >= 0 ? a : b);
     
     let archSuffix = cfgBoardArchitecture.toLowerCase();
 
@@ -102,27 +117,11 @@ async function checkFirmwareUpdates() {
         console.log(`ℹ️ Using firmware: ${otaSelectedFirmware}`);
     }          
 
-    function compareVersions(v1, v2) {
-        if (v1 === v2 || !v1 || !v2 || v1 === "0.0.0" || v2 === "0.0.0") return 0;
-
-        const parse = v => {
-            const [ver, suf] = v.split('-', 2);
-            return { n: ver.split('.').map(Number), s: suf || "" };
-        };
-
-        const d1 = parse(v1), d2 = parse(v2);
-
-        for (let i = 0; i < 3; i++) {
-            const n1 = d1.n[i] || 0, n2 = d2.n[i] || 0;
-            if (n1 !== n2) return n1 > n2 ? 1 : -1;
-        }
-
-        if (!d1.s || !d2.s) return d1.s.localeCompare(d2.s) * -1;
-
-        return d1.s.localeCompare(d2.s, undefined, { numeric: true });
+    localV = typeof cfgDeviceVersion !== 'undefined' ? cfgDeviceVersion : "";
+    if (!localV || localV === "0.0.0") {
+        statusText.innerText = "Cannot determine the installed version.";
+        return;
     }
-
-    localV = typeof cfgDeviceVersion !== 'undefined' ? cfgDeviceVersion : "0.0.0";
     remoteV = latest.tag_name;
     updateCase = compareVersions(localV, remoteV);
 

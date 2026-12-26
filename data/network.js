@@ -31,12 +31,11 @@ function promptSwitchToAP() {
                 body: params 
             });
             
-            if (res.ok) {
-                const data = await res.json();
-                showToast(data.status === 'reboot');
-            }
-        } catch (err) { 
-            alert("Error!"); 
+            if (!res.ok) throw new Error(await res.text());
+            const data = await res.json();
+            showToast(data.status === 'reboot');
+        } catch (err) {
+            alert(err.message);
         } finally {
             dialog.close();
             dialog.remove();

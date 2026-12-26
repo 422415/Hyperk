@@ -78,8 +78,13 @@ namespace AnalogCalibration {
             rampStarted = now;
             renderedPattern = current.pattern;
         }
-        const bool ramp = current.pattern == 8;
-        if (current.revision == renderedRevision && (!ramp || now - lastRampFrame < 8U)) return;
+        const uint32_t elapsed = now - rampStarted;
+        if (current.revision == renderedRevision) {
+            if (current.pattern < 8) return;
+            if (current.pattern == 9) {
+                if (elapsed / 2000U == (lastRampFrame - rampStarted) / 2000U) return;
+            } else if (now - lastRampFrame < 8U) return;
+        }
         renderedRevision = current.revision;
         lastRampFrame = now;
         auto p = current.profile;
@@ -98,18 +103,31 @@ namespace AnalogCalibration {
             case 5: channels.b = AnalogColor::quantize(level); break;
             case 6: channels.ww = AnalogColor::quantize(level); break;
             case 7: channels.cw = AnalogColor::quantize(level); break;
-            case 8: {
-                // 8-second smooth ramp from black to the selected linear level.
-                const float phase = ((now - rampStarted) % 8000U) / 8000.0f;
+            case 9:
+                p.whiteMix = (elapsed / 2000U) % 2 ? 1.0f : 0.0f;
+                channels = AnalogColor::mixLinear(level, level, level, 0, p);
+                break;
+            case 8:
+            case 10:
+            case 11: {
+                const float phase = (elapsed % 8000U) / 8000.0f;
                 const float triangle = phase < 0.5f ? phase * 2.0f : 2.0f - phase * 2.0f;
-                const float v = level * triangle * triangle * (3.0f - 2.0f * triangle);
-                channels = AnalogColor::mixLinear(v, v, v, 0, p);
+                const float amount = triangle * triangle * (3.0f - 2.0f * triangle);
+                if (current.pattern == 10) {
+                    p.whiteMix = amount;
+                    channels = AnalogColor::mixLinear(level, level, level, 0, p);
+                } else if (current.pattern == 11) {
+                    channels = AnalogColor::mix(current.r, current.g, current.b, 0, p, amount * level);
+                } else {
+                    const float v = std::min(level, 0.03f) * amount;
+                    channels = AnalogColor::mixLinear(v, v, v, 0, p);
+                }
                 break;
             }
             default:
                 channels = AnalogColor::mix(current.r, current.g, current.b, 0, p, level);
                 break;
         }
-        Leds::testAnalogLinear(channels);
+        Leds::testAnalogLinear(channels, p.precision);
     }
 }

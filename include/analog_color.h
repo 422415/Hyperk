@@ -14,6 +14,13 @@ namespace AnalogColor {
         float whiteLevel = 1.0f;
         float warmFraction = 0.0f;
         float whiteMix = 0.0f;
+        float warmTrim = 1.0f, coolTrim = 1.0f;
+        bool precision = false;
+        uint8_t fadeMs = 0;
+        bool compensate = false;
+        uint16_t onset[5]{}; // first visible raw level, in 16-bit units
+        bool matrixEnabled = false;
+        float matrix[9] = {1,0,0, 0,1,0, 0,0,1};
     };
 
     struct Channels {
@@ -21,11 +28,14 @@ namespace AnalogColor {
     };
 
     inline bool valid(const Profile& p) {
-        const float values[] = {p.red, p.green, p.blue, p.whiteLevel, p.warmFraction, p.whiteMix};
+        const float values[] = {p.red, p.green, p.blue, p.whiteLevel, p.warmFraction, p.whiteMix,
+                                p.warmTrim, p.coolTrim};
         for (float v : values) {
             if (!std::isfinite(v) || v < 0.0f || v > 1.0f) return false;
         }
-        return true;
+        for (float v : p.matrix) if (!std::isfinite(v) || v < -2 || v > 2) return false;
+        for (auto n : p.onset) if (n > 655) return false;
+        return p.fadeMs == 0 || (p.fadeMs >= 10 && p.fadeMs <= 20);
     }
 
     inline uint16_t quantize(float linear) {
@@ -36,18 +46,37 @@ namespace AnalogColor {
         return std::pow(encoded / 65535.0f, 2.2f);
     }
 
+    // Lift only nonzero samples. Taper the measured dead band out by 5%
+    // so edits to the shadow response leave midtones and highlights alone.
+    inline uint16_t shadow(uint16_t n, uint16_t onset) {
+        constexpr uint32_t end = 3277;
+        if (!n || n >= end || onset <= 1) return n;
+        return n + ((onset - 1U) * (end - n) + end / 2) / end;
+    }
+
     inline Channels mixLinear(float r, float g, float b, float w, const Profile& p) {
+        if (p.matrixEnabled) {
+            const auto row = [&](int i) {
+                return std::clamp(p.matrix[i]*r + p.matrix[i+1]*g + p.matrix[i+2]*b, 0.0f, 1.0f);
+            };
+            const float rr = row(0), gg = row(3), bb = row(6);
+            r = rr; g = gg; b = bb;
+        }
         // A matched white pair replaces the shared RGB component continuously.
         // Pure primaries never use white. No absolute threshold that changes
         // the color with brightness, and no encoded-domain subtraction.
         const float shared = w > 0.0f ? 0.0f : std::min(r, std::min(g, b)) * p.whiteMix;
         const float white = (w + shared) * p.whiteLevel;
+        const auto channel = [&](float v, int i) {
+            const auto n = quantize(v);
+            return p.compensate ? shadow(n, p.onset[i]) : n;
+        };
         return {
-            quantize((r - shared) * p.red),
-            quantize((g - shared) * p.green),
-            quantize((b - shared) * p.blue),
-            quantize(white * p.warmFraction),
-            quantize(white * (1.0f - p.warmFraction))
+            channel((r - shared) * p.red, 0),
+            channel((g - shared) * p.green, 1),
+            channel((b - shared) * p.blue, 2),
+            channel(white * p.warmFraction * p.warmTrim, 3),
+            channel(white * (1.0f - p.warmFraction) * p.coolTrim, 4)
         };
     }
 

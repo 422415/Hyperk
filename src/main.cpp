@@ -42,7 +42,6 @@
 #endif
 
 #include <ESPAsyncWebServer.h>
-#include <LittleFS.h>
 #include <WiFiUdp.h>
 #include <DNSServer.h>
 #include "config.h"
@@ -105,17 +104,9 @@ void setup() {
         delay(8000);
     #endif
 
-    #if defined(ARDUINO_ARCH_ESP32)
-        LittleFS.begin(true);
-    #else
-        if (!LittleFS.begin()) {
-            Log::debug("FS Mount failed, formatting...");
-            LittleFS.format();
-            LittleFS.begin();
-        }
-    #endif
-
-    Config::loadConfig();
+    if (!Storage::begin() || !Config::loadConfig()) {
+        Serial.println("Could not load settings. Using defaults in memory.");
+    }
     const AppConfig& cfg = Config::cfg;
 
     Leds::applyLedConfig();
@@ -209,6 +200,19 @@ void loop()
     {
         dnsServer.processNextRequest();
     }
+    #if defined(ARDUINO_ARCH_ESP32)
+    // The ESP32's automatic reconnect only retries some disconnect reasons.
+    // Leave setup AP, Ethernet and stations waiting for DHCP alone.
+    else if (!hasEthernet)
+    {
+        static uint32_t lastCheck = millis();
+        const uint32_t now = millis();
+        if (now - lastCheck >= 10000U) {
+            lastCheck = now;
+            if (!WiFi.STA.connected()) WiFi.reconnect();
+        }
+    }
+    #endif
     #if !defined(ARDUINO_ARCH_ESP32)
         MDNS.update();
     #endif

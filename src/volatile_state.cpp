@@ -56,22 +56,20 @@ namespace Volatile{
         updateStreamTimeout(0);
     };
 
-    void updateStreamTimeout(unsigned long timeout){
-        internalState.streamTimeout = (timeout) ? timeout + millis() : 0;
-        internalState.live = (timeout);
+    void updateStreamTimeout(uint32_t timeout){
+        internalState.streamTimeout = timeout;
+        internalState.live = timeout != 0;
         if (internalState.live) {
+            internalState.streamStartedAt = millis();
             setRelay(true);
         }
     };
 
     void checkStreamTimeout(){
-        if (internalState.streamTimeout > 0 && internalState.streamTimeout < millis())
+        if (internalState.live && uint32_t(millis() - internalState.streamStartedAt) >= internalState.streamTimeout)
         {
             const auto& led = Config::cfg.led;
             const bool standbyOn = !led.standbyOff && (led.r || led.g || led.b);
-
-            internalState.streamTimeout = 0;
-            internalState.live = false;
 
             updateBrightness(led.brightness);
             updateStaticColor(

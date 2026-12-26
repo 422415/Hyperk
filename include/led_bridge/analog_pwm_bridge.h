@@ -12,6 +12,7 @@
 #include <math.h>
 #include "driver/ledc.h"
 #include "led_bridge.h"
+#include "volatile_state.h"
 
 #if defined(CONFIG_IDF_TARGET_ESP32)
     // Direct duty register access for hardware duty dithering (classic ESP32:
@@ -57,7 +58,7 @@ struct analog_pwm_bridge : public led_bridge
 
     static constexpr ledc_mode_t PWM_MODE = LEDC_HIGH_SPEED_MODE;
     static constexpr ledc_timer_t PWM_TIMER = LEDC_TIMER_0;
-    static constexpr uint32_t PWM_MAX_DUTY = (1UL << HYPERK_ANALOG_PWM_RESOLUTION_BITS) - 1;
+    uint32_t maxDuty = 4095;
 
     const AnalogChannel _channels[5] = {
         { HYPERK_ANALOG_GPIO_R,  LEDC_CHANNEL_0 },
@@ -76,6 +77,10 @@ struct analog_pwm_bridge : public led_bridge
     uint32_t _sumCw = 0;
     uint16_t _sampleCount = 0;
     bool _linearFrame = false;
+    AnalogColor::Channels displayed{}, from{}, goal{};
+    uint32_t startedAt = 0, lastTick = 0;
+    uint8_t duration = 0;
+    bool hasLiveFrame = false;
 
     bool supportsDoubleBuffering() override
     {
@@ -89,6 +94,7 @@ struct analog_pwm_bridge : public led_bridge
 
     void clearAll() override
     {
+        cancelFade();
         resetFrame();
         writeChannels(0, 0, 0, 0, 0);
     }
@@ -109,17 +115,47 @@ struct analog_pwm_bridge : public led_bridge
             return;
         }
 
-        writeChannels(
-            averageChannel(_sumR),
-            averageChannel(_sumG),
-            averageChannel(_sumB),
-            averageChannel(_sumWw),
-            averageChannel(_sumCw));
+        const AnalogColor::Channels next{averageChannel(_sumR), averageChannel(_sumG),
+            averageChannel(_sumB), averageChannel(_sumWw), averageChannel(_sumCw)};
+        const bool live = _linearFrame && Volatile::state.live;
+        const auto fade = Config::cfg.led.analog.fadeMs;
+        if (live && hasLiveFrame && fade && Volatile::state.brightness) {
+            tick();
+            from = displayed;
+            goal = next;
+            startedAt = lastTick = millis();
+            duration = fade;
+        } else {
+            duration = 0;
+            displayed = next;
+            writeChannels(next.r, next.g, next.b, next.ww, next.cw, _linearFrame);
+        }
+        hasLiveFrame = live;
         resetFrame();
+    }
+
+    // Advance between packets in linear emitter space, without touching a
+    // partially received frame or extending its network timeout.
+    void tick()
+    {
+        if (!Volatile::state.live) { cancelFade(); return; }
+        if (!duration) return;
+        const uint32_t now = millis();
+        if (lastTick == now) return;
+        lastTick = now;
+        const uint32_t t = std::min<uint32_t>(now - startedAt, duration);
+        const auto interpolate = [&](uint16_t a, uint16_t b) -> uint16_t {
+            return (a * (duration - t) + b * t + duration / 2) / duration;
+        };
+        displayed = {interpolate(from.r, goal.r), interpolate(from.g, goal.g), interpolate(from.b, goal.b),
+                     interpolate(from.ww, goal.ww), interpolate(from.cw, goal.cw)};
+        writeChannels(displayed.r, displayed.g, displayed.b, displayed.ww, displayed.cw, true);
+        if (t == duration) duration = 0;
     }
 
     void releaseDriverResources() override
     {
+        cancelFade();
         if (!_initialized) {
             return;
         }
@@ -132,24 +168,34 @@ struct analog_pwm_bridge : public led_bridge
         _initialized = false;
     }
 
-    void initializeLedDriver(LedType, uint16_t cfgLedNumLeds, const std::vector<LedConfig::Segment>&,
-                            uint8_t, uint8_t, uint8_t, uint8_t) override
+    bool configureTimer(bool precision)
     {
-        releaseDriverResources();
-
-        _totalLedsNumber = std::max<uint16_t>(cfgLedNumLeds, 1);
-
         ledc_timer_config_t timerConfig = {};
         timerConfig.speed_mode = PWM_MODE;
-        timerConfig.duty_resolution = dutyResolution();
+        const unsigned bits = precision ? 13 : HYPERK_ANALOG_PWM_RESOLUTION_BITS;
+        const uint32_t range = (1UL << bits) - 1;
+        if (_initialized && range == maxDuty) return true;
+        if (_initialized) clearAll();
+        timerConfig.duty_resolution = static_cast<ledc_timer_bit_t>(bits);
         timerConfig.timer_num = PWM_TIMER;
-        timerConfig.freq_hz = HYPERK_ANALOG_PWM_FREQ_HZ;
+        timerConfig.freq_hz = precision ? 9765 : HYPERK_ANALOG_PWM_FREQ_HZ;
         timerConfig.clk_cfg = LEDC_AUTO_CLK;
 
         if (ledc_timer_config(&timerConfig) != ESP_OK) {
             Log::debug("Analog PWM: ledc_timer_config failed");
-            return;
+            return false;
         }
+        maxDuty = range;
+        return true;
+    }
+
+    void initializeLedDriver(LedType, uint16_t cfgLedNumLeds, const std::vector<LedConfig::Segment>&,
+                            uint8_t, uint8_t, uint8_t, uint8_t) override
+    {
+        releaseDriverResources();
+        _totalLedsNumber = std::max<uint16_t>(cfgLedNumLeds, 1);
+        const bool precision = Config::cfg.led.analogCalibrationEnabled && Config::cfg.led.analog.precision;
+        if (!configureTimer(precision) && !(precision && configureTimer(false))) return;
 
         for (const auto& channel : _channels) {
             ledc_channel_config_t channelConfig = {};
@@ -170,7 +216,6 @@ struct analog_pwm_bridge : public led_bridge
         }
 
         _initialized = true;
-        Log::debug("Created Analog RGBCCT output at ", HYPERK_ANALOG_PWM_FREQ_HZ, " Hz, ", HYPERK_ANALOG_PWM_RESOLUTION_BITS, "-bit");
     }
 
     void setLedRgb(int index, uint8_t r, uint8_t g, uint8_t b) override
@@ -195,6 +240,9 @@ struct analog_pwm_bridge : public led_bridge
             return;
         }
 
+        // A new frame starting at pixel zero supersedes any unfinished DDP
+        // frame. Never average samples from a dropped frame into its successor.
+        if (index == 0 && _sampleCount) resetFrame();
         _sumR += r;
         _sumG += g;
         _sumB += b;
@@ -205,11 +253,13 @@ struct analog_pwm_bridge : public led_bridge
 
     void setLedRgbcctLinear16(int index, uint16_t r, uint16_t g, uint16_t b, uint16_t ww, uint16_t cw) override
     {
-        _linearFrame = true;
         setLedRgbcct16(index, r, g, b, ww, cw);
+        _linearFrame = true;
     }
 
 private:
+    void cancelFade() { duration = 0; hasLiveFrame = false; }
+
     uint16_t averageChannel(uint32_t sum) const
     {
         if (_sampleCount == 0) {
@@ -229,24 +279,13 @@ private:
         _linearFrame = false;
     }
 
-    static ledc_timer_bit_t dutyResolution()
+    // LEDC accepts four fractional bits at either timer resolution.
+    uint32_t dutyFrom16Bit(uint16_t value, float gamma) const
     {
-        switch (HYPERK_ANALOG_PWM_RESOLUTION_BITS) {
-            case 10: return LEDC_TIMER_10_BIT;
-            case 11: return LEDC_TIMER_11_BIT;
-            case 12: return LEDC_TIMER_12_BIT;
-            case 13: return LEDC_TIMER_13_BIT;
-            case 14: return LEDC_TIMER_14_BIT;
-            default: return LEDC_TIMER_12_BIT;
+        if (gamma == 1.0f) {
+            if (maxDuty == 4095) return AnalogColor::duty12_4(value);
+            return (uint64_t(value) * (maxDuty << 4) + 32767U) / 65535U;
         }
-    }
-
-    // 16-bit input -> 12.4 fixed-point duty (12 integer bits for the PWM timer,
-    // 4 fractional bits for the LEDC hardware dither). Gamma shapes the linear
-    // 16-bit pipeline onto the duty range perceptually; 1.0 = legacy linear.
-    static uint32_t dutyFrom16Bit(uint16_t value, float gamma)
-    {
-        if (gamma == 1.0f && PWM_MAX_DUTY == 4095) return AnalogColor::duty12_4(value);
         if (value == 0) {
             return 0;
         }
@@ -255,7 +294,7 @@ private:
         if (gamma > 1.001f || gamma < 0.999f) {
             n = powf(n, gamma);
         }
-        return static_cast<uint32_t>(lroundf(n * static_cast<float>(PWM_MAX_DUTY << 4)));
+        return static_cast<uint32_t>(lroundf(n * static_cast<float>(maxDuty << 4)));
     }
 
     void setDuty(ledc_channel_t channel, uint16_t value, float gamma, bool dither)
@@ -278,14 +317,14 @@ private:
         ledc_update_duty(PWM_MODE, channel);
     }
 
-    void writeChannels(uint16_t r, uint16_t g, uint16_t b, uint16_t ww, uint16_t cw)
+    void writeChannels(uint16_t r, uint16_t g, uint16_t b, uint16_t ww, uint16_t cw, bool linear = false)
     {
         if (!_initialized) {
             return;
         }
 
-        const float gamma = _linearFrame ? 1.0f : Config::cfg.led.output.analogGamma;
-        const bool dither = _linearFrame || Config::cfg.led.output.analogDither;
+        const float gamma = linear ? 1.0f : Config::cfg.led.output.analogGamma;
+        const bool dither = linear || Config::cfg.led.output.analogDither;
 
         setDuty(_channels[0].channel, r, gamma, dither);
         setDuty(_channels[1].channel, g, gamma, dither);

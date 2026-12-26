@@ -10,7 +10,7 @@ int restores = 0, frames = 0;
 AnalogColor::Channels last{};
 namespace Leds {
     void applyLedConfig() { ++restores; }
-    void testAnalogLinear(const AnalogColor::Channels& channels) { last = channels; ++frames; }
+    void testAnalogLinear(const AnalogColor::Channels& channels, bool) { last = channels; ++frames; }
 }
 namespace AnalogDemo { void stop() {} }
 
@@ -60,6 +60,31 @@ int main() {
     AnalogCalibration::preview(p, 8, 0.03f, 65535, 65535, 65535);
     AnalogCalibration::loop();
     assert(last.r == 983 && last.g == 983 && last.b == 492);
+    p.blue = 1;
+    p.warmFraction = 0.5f;
+    p.warmTrim = 0.5f;
+    AnalogCalibration::preview(p, 9, 1, 0, 0, 0);
+    AnalogCalibration::loop();
+    assert(last.r == 65535 && last.ww == 0);
+    clockMs += 2000;
+    AnalogCalibration::loop();
+    assert(last.r == 0 && last.ww == 16384 && last.cw == 32768);
+    AnalogCalibration::preview(p, 10, 1, 0, 0, 0);
+    AnalogCalibration::loop();
+    clockMs += 2000;
+    AnalogCalibration::loop();
+    assert(last.r == 32768 && last.ww == 8192 && last.cw == 16384);
+    AnalogCalibration::preview(p, 11, 1, 0, 65535, 0);
+    AnalogCalibration::loop();
+    assert(last.g == 0);
+    clockMs += 4000;
+    AnalogCalibration::loop();
+    assert(last.g == 65535 && !last.r && !last.b);
+    p.compensate = true;
+    p.onset[3] = 111;
+    AnalogCalibration::preview(p, 6, 1.0f/65535, 0, 0, 0);
+    AnalogCalibration::loop();
+    assert(last.ww == 1); // Emitter measurements bypass both trims and shadow lift.
     AnalogCalibration::stop();
     AnalogCalibration::loop();
 

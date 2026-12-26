@@ -13,7 +13,7 @@
     <div class="intro">
       <div><p class="eyebrow" id="device-name">QUINLED AN-PENTA-PLUS</p><h1>Make the light feel right.</h1>
         <p class="lede">Calibrate one lamp at a time, on the wall where you watch. These settings travel with this controller.</p></div>
-      <div class="hardware"><strong>19.5 kHz · 12-bit PWM</strong><span>16-bit color input · fractional duty enabled</span></div>
+      <div class="hardware"><strong id="pwm-label">19.5 kHz · 12-bit PWM</strong><span>16-bit color input · fractional duty enabled</span></div>
     </div>
     <p id="profile-status" class="notice">Loading the device’s saved calibration…</p>
     <div id="status" role="status" aria-live="polite">Opening this page does not change the lights.</div>
@@ -38,6 +38,17 @@
               <button type="button" data-pattern="7" class="cool">Test cool white <small>CW</small></button>
             </div>
             <p class="hint">Use the same room lighting and projector mode you normally watch with. Start at low test brightness.</p>
+            <details class="fine">
+              <summary>Find each channel’s first visible light</summary>
+              <p>Choose a channel above, then start at zero. Increase slowly until you can repeatedly see that color on the wall. Check again from zero before recording it.</p>
+              <button type="button" id="dark-start">Start red at zero</button>
+              <label for="low">Raw level <output id="low-value">0 / 65535</output></label>
+              <input id="low" type="range" min="0" max="655" value="0">
+              <div class="ab"><button type="button" id="minus">−1</button><button type="button" id="plus">+1</button><button type="button" id="record">Record</button></div>
+              <output id="recorded" aria-live="polite"></output>
+              <p class="hint">This test bypasses all trims and correction. Recording changes the draft only. Select the next channel to repeat at zero.</p>
+              <button type="button" id="dark-stop">Return to normal test level</button>
+            </details>
             <button type="button" class="primary next" data-next="1">Continue to RGB balance →</button>
           </section>
           <section data-panel="1" hidden>
@@ -56,10 +67,13 @@
             <p class="eyebrow">03 / MATCH BEFORE YOU MIX</p><h2>Make the white LEDs agree with RGB.</h2>
             <p>Switch between A and B at the same test brightness. Adjust B until its tint and brightness are as close to A as possible.</p>
             <div class="ab"><button type="button" data-pattern="1">A · RGB reference</button><button type="button" data-pattern="2">B · White LEDs</button></div>
+            <div class="colors"><button type="button" data-pattern="9">Alternate A / B every 2 seconds</button><button type="button" data-pattern="10">Sweep white share 0–100–0%</button></div>
             <div class="controls">
               <label for="warmFraction">Warm share <output for="warmFraction" id="warmFraction-value">0%</output></label><input id="warmFraction" data-profile type="range" min="0" max="100" step="0.1" value="0">
               <div class="ends"><span>Cool LEDs only</span><span>Warm LEDs only</span></div>
               <label for="whiteLevel">White LED output <output for="whiteLevel" id="whiteLevel-value">100%</output></label><input id="whiteLevel" data-profile type="range" min="0" max="100" step="0.1" value="100">
+              <label for="warmTrim">Warm LED trim <output id="warmTrim-value"></output></label><input id="warmTrim" data-profile type="range" min="0" max="100" step="0.1" value="100">
+              <label for="coolTrim">Cool LED trim <output id="coolTrim-value"></output></label><input id="coolTrim" data-profile type="range" min="0" max="100" step="0.1" value="100">
             </div>
             <p class="hint">Your strip’s nominal endpoints are about 2800 K and 6500 K. This is a blend control, not a measured Kelvin setting. If B is too dim even at 100%, reduce the three RGB trims together in step 2 and compare again.</p>
             <p class="notice">If the white LEDs keep a green or pink tint that you cannot match, leave their playback share at 0% in the next step. Warm/cool blending cannot correct every tint.</p>
@@ -67,26 +81,51 @@
           </section>
           <section data-panel="3" hidden>
             <p class="eyebrow">04 / BRING IT TOGETHER</p><h2>Choose the white share. Check the shadows.</h2>
-            <p>Decide how much of the shared neutral part of a color the white LEDs supply. Pure red, green, and blue always stay on RGB. Start at 0%, then increase only if you matched the whites in step 3.</p>
+            <p>Decide how much of the shared neutral part of a color the white LEDs supply. With the standard settings, pure red, green and blue stay on RGB. Start at 0%, then increase only if you matched the whites in step 3.</p>
             <div class="controls">
               <label for="whiteMix">White share during playback <output for="whiteMix" id="whiteMix-value">0%</output></label><input id="whiteMix" data-profile type="range" min="0" max="100" step="0.1" value="0">
               <div class="ends"><span>All RGB</span><span>All shared white on WW/CW</span></div>
             </div>
-            <div class="colors" aria-label="Playback test colors">
-              <button type="button" data-color="ffffff">Neutral</button><button type="button" data-color="ff0000">Red</button><button type="button" data-color="00ff00">Green</button><button type="button" data-color="0000ff">Blue</button><button type="button" data-color="ffb87a">Warm scene</button><button type="button" data-color="9abbff">Cool scene</button><button type="button" data-color="fff4ee">Near neutral</button><button type="button" data-color="000000">Black</button>
-            </div>
+            <p class="hint">Neutral, warm and cool use the Theater Lighting test colors. To match a lamp’s test level, multiply playback brightness by its balance. For example, 25% × 0.5 gives 12.5%.</p>
+            <div class="colors" id="references" aria-label="Playback test colors"></div>
             <button type="button" id="ramp">Run a slow shadow ramp</button>
-            <p class="hint">The ramp uses 16-bit levels, from black to 3% light and back over 8 seconds. Look for abrupt tint changes or uneven fades on the wall. Color buttons are input references, not simulations of your LEDs.</p>
+            <button type="button" data-pattern="11">Fade selected color from dark to bright</button>
+            <p class="hint">Each fade lasts eight seconds including the return to black. The shadow test caps the peak at 3% and preserves your test level.</p>
+            <details class="fine">
+              <summary>Experimental options · off by default</summary>
+              <label><input type="checkbox" id="precision"> 9,765 Hz · 13-bit PWM</label>
+              <p class="hint">Standard is 19,531 Hz · 12-bit. Changing frequency can briefly interrupt output or cause audible noise. Recheck the recorded levels after changing modes.</p>
+              <label for="fadeMs">Playback interpolation <output id="fadeMs-value"></output></label>
+              <select id="fadeMs"><option value="0">Off</option></select>
+              <p class="hint">Blends consecutive live frames in linear light. Test during playback after saving. Longer fades add delay.</p>
+              <label><input type="checkbox" id="compensate"> Apply recorded shadow levels</label>
+              <p class="hint">Record only repeatable results from step 1. Zero leaves a channel unchanged. Black stays black. Check the shadow ramp for a sudden jump.</p>
+              <div id="onsets" class="numbers"></div>
+              <button type="button" id="clear-levels">Clear recorded levels</button>
+              <details>
+                <summary>Measured RGB correction</summary>
+                <p class="hint">Use a colorimeter-derived 3 × 3 matrix only. Rows are output R, G, B. Columns are input R, G, B. Values from −2 to 2 act on linear RGB before white extraction. Out-of-range colors clip.</p>
+                <label><input type="checkbox" id="matrixEnabled"> Apply color matrix</label>
+                <div id="matrix" class="numbers"></div>
+                <button type="button" id="identity">Restore identity matrix</button>
+              </details>
+            </details>
             <div class="review"><strong>Save changes only for this lamp.</strong><p>The new calibration will apply to playback and standby. Playback brightness, distance compensation, and scene timing remain controls in the addon.</p></div>
           </section>
         </div>
         <aside class="test-console">
           <p class="eyebrow">LIVE LAMP TEST</p><h3 id="pattern-name">Red channel</h3>
           <label for="test-level">Test brightness <output for="test-level" id="test-level-value">10%</output></label>
-          <input id="test-level" type="range" min="0" max="100" step="0.1" value="10">
+          <input id="test-level" type="range" min="0" max="100" step="0.01" value="10">
+          <div class="levels"><button type="button" data-level="0.25">0.25%</button><button type="button" data-level="0.5">0.5%</button><button type="button" data-level="3">3%</button><button type="button" data-level="10">10%</button></div>
+          <label for="balance">Lamp balance for tests</label>
+          <input id="balance" type="number" min="0" max="1" value="1" step="0.01" required>
+          <p class="hint" id="effective-level"></p>
           <p class="hint">Percent of linear light output. This does not change playback brightness.</p>
           <button type="button" class="primary" id="preview">Start selected test</button>
           <button type="button" id="stop" disabled>Stop test</button>
+          <div class="ab"><button type="button" id="saved">Saved</button><button type="button" id="draft">Draft</button></div>
+          <p id="compare-note" class="hint"></p>
           <p class="hint">While testing, this lamp ignores video colors. Stop restores standby; an active sender resumes on its next frame. If the page disconnects, testing ends within 15 seconds.</p>
         </aside>
       </div>

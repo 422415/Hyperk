@@ -110,18 +110,21 @@ namespace Leds{
         }
     }
 
+    // UDP runs before managerLoop. Take one multiplier for the whole packet
+    // even if a brightness POST arrived since the previous loop.
+    bool prepareBrightness()
+    {
+        const uint8_t brightness = Volatile::state.brightness;
+        briPlus = brightness ? brightness + 1 : 0;
+        return briPlus != 256;
+    }
+
     void synchronizeLedsToVolatileStateBeforeDelayedRender()
     {
         if (delayedRender || !renderer.canRender())
             return;
 
-        bool updated = false;
-        if (Volatile::clearUpdatedBrightnessState())
-        {
-            updated = true;
-            Log::debug("Updating brightness to: ", Volatile::state.brightness);
-            briPlus = Volatile::state.brightness + 1;
-        }
+        bool updated = Volatile::clearUpdatedBrightnessState();
 
         if (Volatile::clearUpdatedPowerOnState())
         {
@@ -135,7 +138,12 @@ namespace Leds{
             Log::debug("Updating static color to: {", Volatile::state.staticColor.red, ", ", Volatile::state.staticColor.green, ", ", Volatile::state.staticColor.blue, "}");
         }
 
-        if (updated)
+        if (!updated) return;
+        const bool scale = prepareBrightness();
+
+        // Power and static color commands end a stream. Brightness alone must
+        // leave the live frame and relay untouched until the next packet.
+        if (!Volatile::state.live)
         {
             tryWaitForRenderer();
 
@@ -146,7 +154,7 @@ namespace Leds{
             Volatile::setRelay(r || g || b);
             
             for(int i = 0; i < getLedsNumber(); i++) {
-                if (Volatile::state.brightness != 255)
+                if (scale)
                     setLed<true>(i, r, g, b);
                 else
                     setLed<false>(i, r, g, b);
@@ -464,10 +472,15 @@ namespace Leds{
         renderLed(true);
     }
 
-    void testAnalogLinear(const AnalogColor::Channels& c)
+    void testAnalogLinear(const AnalogColor::Channels& c, bool precision)
     {
+        #ifdef USE_ANALOG_PWM
+            if (!renderer.configureTimer(precision)) return;
+        #endif
         tryWaitForRenderer();
-        Volatile::setRelay(c.r || c.g || c.b || c.ww || c.cw);
+        // Keep the supply on through black during a guided preview. Stop or
+        // expiry restores standby, including the configured relay state.
+        Volatile::setRelay(true);
         renderer.setLedRgbcctLinear16(0, c.r, c.g, c.b, c.ww, c.cw);
         renderLed(true);
     }
@@ -516,6 +529,9 @@ namespace Leds{
 
     void checkDelayedRender()
     {
+        #ifdef USE_ANALOG_PWM
+            renderer.tick();
+        #endif
         if (delayedRender)
         {
             renderLed(false);

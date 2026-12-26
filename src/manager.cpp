@@ -41,7 +41,7 @@ namespace
 {
     volatile bool _pendingApplyConfig = false;
     volatile bool _pendingReboot = false;
-    unsigned long _rebootTime = 0;
+    uint32_t _rebootTime = 0;
 }
 
 void managerScheduleApplyConfig()
@@ -79,7 +79,7 @@ void managerLoop()
 
     if (_pendingReboot)
     {
-        if (millis() >= _rebootTime) {
+        if (int32_t(millis() - _rebootTime) >= 0) {
             rebootDevice();
         }
         else {

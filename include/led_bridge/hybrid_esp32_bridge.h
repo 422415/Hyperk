@@ -19,6 +19,9 @@ struct hybrid_esp32_bridge : public led_bridge
     analog_pwm_bridge analog;
     led_bridge* active = nullptr;
 
+    void tick() { if (active == &analog) analog.tick(); }
+    bool configureTimer(bool precision) { return active == &analog && analog.configureTimer(precision); }
+
     bool restartRequired() override
     {
         return active ? active->restartRequired() : false;

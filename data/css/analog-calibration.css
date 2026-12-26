@@ -55,6 +55,19 @@ input[type="range"] { width:100%; margin:.5rem 0; accent-color:var(--accent); cu
 .colors button { font-size:.85rem; padding:.5rem .8rem; }
 .review { border-top:1px solid var(--line); padding-top:1rem; font-size:.9rem; }
 .review p { color:var(--muted); margin-top:.4rem; }
+.fine { border-top:1px solid var(--line); margin:1.3rem 0; padding-top:1rem; }
+.fine summary { font-weight:600; color:var(--accent); }
+.fine details { margin-top:1.5rem; }
+.fine label:has(input[type="checkbox"]) { justify-content:flex-start; align-items:center; gap:.6rem; }
+input[type="checkbox"] { width:1.15rem; height:1.15rem; accent-color:var(--accent); }
+select,input[type="number"] { width:100%; min-width:0; background:var(--bg); border:1px solid var(--line); border-radius:6px; color:var(--text); padding:.55rem; font:inherit; }
+.numbers { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:.45rem; margin-bottom:1rem; }
+.numbers label { display:block; font-weight:400; font-size:.8rem; color:var(--muted); }
+.levels { display:grid; grid-template-columns:1fr 1fr; gap:.45rem; margin:.75rem 0; }
+.levels button,.test-console .ab button { margin:0; font-size:.85rem; padding:.55rem .3rem; }
+#effective-level { color:var(--accent); margin:.5rem 0; }
+.fine input:invalid { border-color:#ffb4a5; }
+.fine .ab { flex-wrap:wrap; }
 .actions { display:flex; align-items:center; justify-content:space-between; gap:1rem; padding:1.5rem 0; }
 .actions span { font-size:.85rem; color:var(--muted); }
 .actions button { margin-left:.5rem; }

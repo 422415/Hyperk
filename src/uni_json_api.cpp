@@ -20,7 +20,7 @@
     R"raw("nl":{"on":false,"dur":60,"mode":1,"tbri":0},)raw" \
     R"raw("udpn":{"send":false,"recv":false}},)raw" \
     R"raw("info":{)raw" \
-    R"raw("ver":"0.15.3","vid":2508020,"cn":"######################","name":"###############","mac":"############","arch":"###########","uptime":############,"live":#####,"h16":#####,"freeheap":########,)raw" \
+    R"raw("ver":"0.15.3","vid":2508020,"cn":")raw" APP_NAME "_" APP_VERSION R"raw(","name":"###############","mac":"############","arch":"###########","uptime":############,"live":#####,"h16":#####,"freeheap":########,)raw" \
     R"raw("leds":{"count":######,"maxseg":1,"lc":1,"seglc":[1],"cct":0,"wv":0,"maxpwr":0,"rgbw":#####},)raw" \
     R"raw("wifi":{"rssi":######,"signal":####,"channel":###},)raw" \
     R"raw("fs":{"u":16,"t":61,"pmt":0}},)raw" \
@@ -50,7 +50,6 @@ static constexpr int P_STOP  = getTokenPos("\"stop\":");
 static constexpr int P_R     = getTokenPos("\"col\":[[");
 static constexpr int P_G     = P_R + 5;
 static constexpr int P_B     = P_G + 5;
-static constexpr int P_CNAME = getTokenPos("\"cn\":\"");
 static constexpr int P_NAME  = getTokenPos("\"name\":\"");
 static constexpr int P_MAC   = getTokenPos("\"mac\":\"");
 static constexpr int P_ARCH  = getTokenPos("\"arch\":\"");
@@ -70,8 +69,8 @@ void fWrite(char* b, int p, int l, int32_t vv) {
     memset(lastChar, ' ', bufferEnd - lastChar);
 }
 
-void sWrite(char* jsonTemplate, int fieldIndex, unsigned int freeSpace, const char* input, bool quote = true) {
-    unsigned int copyLen = std::min(strlen(input), freeSpace);
+void sWrite(char* jsonTemplate, int fieldIndex, size_t freeSpace, const char* input, bool quote = true) {
+    size_t copyLen = std::min(strlen(input), freeSpace);
     char* target = jsonTemplate + fieldIndex;
 
     memcpy(target, input, copyLen);
@@ -191,9 +190,10 @@ void uniConfigJsonResponse(AsyncWebServerRequest *request)
     char b[sizeof(JSON_TPL)];
     memcpy_P(b, JSON_TPL, sizeof(JSON_TPL));
 
-    // Current state
-    bWrite(b, P_ON, Volatile::state.on);
-    bWrite(b, P_SEGON, Volatile::state.on);
+    // A live stream powers the output independently of the saved standby state.
+    const bool on = Volatile::state.live || Volatile::state.on;
+    bWrite(b, P_ON, on);
+    bWrite(b, P_SEGON, on);
 
     // Brightness/LED count
     int ledsCount = Leds::getLedsNumber();
@@ -216,7 +216,6 @@ void uniConfigJsonResponse(AsyncWebServerRequest *request)
     bWrite(b, P_RGBW, (cfg.led.type == LedType::SK6812));
 
     // Device Name
-    sWrite(b, P_CNAME, 22, APP_NAME "_" APP_VERSION);
     sWrite(b, P_NAME, 15, cfg.deviceName.c_str());
 
     // MAC

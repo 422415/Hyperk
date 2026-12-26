@@ -75,6 +75,35 @@ int main()
     const auto black = AnalogColor::mix(0, 0, 0, 0, p);
     assert(black.r == 0 && black.g == 0 && black.b == 0 && black.ww == 0 && black.cw == 0);
 
+    p.warmTrim = 0.5f;
+    p.coolTrim = 0.25f;
+    const auto pair = AnalogColor::mixLinear(1, 1, 1, 0, p);
+    assert(pair.ww == 16384 && pair.cw == 8192);
+    AnalogColor::Profile experimental;
+    experimental.matrix[0] = 2;
+    experimental.matrix[3] = -1;
+    experimental.matrix[6] = 0.5f;
+    experimental.onset[0] = 655;
+    assert(AnalogColor::mixLinear(0.75f, 0, 0, 0, experimental).b == 0);
+    assert(AnalogColor::mixLinear(1.0f/65535, 0, 0, 0, experimental).r == 1);
+    experimental.matrixEnabled = true;
+    const auto corrected = AnalogColor::mixLinear(0.75f, 0.1f, 0, 0, experimental);
+    assert(corrected.r == 65535 && corrected.g == 0 && corrected.b == 24576);
+    experimental.matrixEnabled = false;
+    experimental.compensate = true;
+    assert(AnalogColor::mixLinear(0, 0, 0, 0, experimental).r == 0);
+    const auto first = AnalogColor::mixLinear(1.0f/65535, 1.0f/65535, 0, 0, experimental);
+    assert(first.r == 655 && first.g == 1);
+    for (uint16_t i = 1; i <= 3277; ++i)
+        assert(AnalogColor::shadow(i, 655) <= AnalogColor::shadow(uint16_t(i+1), 655));
+    assert(AnalogColor::shadow(3277, 655) == 3277);
+    experimental.fadeMs = 9;
+    assert(!AnalogColor::valid(experimental));
+    experimental.fadeMs = 20;
+    assert(AnalogColor::valid(experimental));
+    experimental.matrix[0] = 2.1f;
+    assert(!AnalogColor::valid(experimental));
+
     // Preserve precision beyond an 8-bit signal and a 12-bit integer duty.
     uint32_t lastDuty = AnalogColor::duty12_4(32768);
     int distinct = 0;

@@ -99,6 +99,13 @@
             <input type="number" name="numLeds" min="1" max="2000" value="16" required>
           </label>
           <div id="analogAverageControls" class="analog-average-controls" style="display: none;">
+            <label>16-bit RGB playback brightness
+              <select name="addonBrightness">
+                <option value="1">AnimeJaNai controls playback</option>
+                <option value="0">Start at the controller brightness</option>
+              </select>
+            </label>
+            <small>AnimeJaNai applies its own brightness and lamp balance from the first DDP frame. Standby brightness is saved separately.</small>
             <label>
               <input type="checkbox" id="disableAnalogAveraging" role="switch">
               Disable firmware averaging
@@ -605,6 +612,7 @@
                   }
               });
 
+              document.querySelector('[name="addonBrightness"]').value = l.addonBrightness === false ? '0' : '1';
               refreshStandbyControls();
 
               if (l["apMode"] === true) {
@@ -619,6 +627,11 @@
                   toggleCalibration();
               }
 
+              // The hardware panel loads gpio.js on first open. Zero is valid
+              // for one analog zone even when saving with the panel closed.
+              if (document.getElementById('ledType').value === "3") {
+                  document.querySelector('input[name="numLeds"]').min = 0;
+              }
               if (typeof setupPinValidator === "function") {
                   setupPinValidator();
               }
@@ -940,7 +953,7 @@
 
       document.querySelector('form[action="/save_config"]').addEventListener('submit', async (e) => {
           e.preventDefault();
-          const f = e.target, btn = f.querySelector('button');          
+          const f = e.target, btn = f.querySelector('button[type="submit"]');
 
           try {
               const formData = new FormData(f);
@@ -955,11 +968,10 @@
               btn.setAttribute('aria-busy', 'true');
 
               const res = await fetch(f.action, { method: 'POST', body: new URLSearchParams(formData) });
-              if (res.ok) {
-                  const data = await res.json();
-                  showToast(data.status === 'reboot');
-              }
-          } catch (err) { alert("Error!"); }
+              if (!res.ok) throw new Error(await res.text());
+              const data = await res.json();
+              showToast(data.status === 'reboot');
+          } catch (err) { alert(err.message); }
           
           btn.setAttribute('aria-busy', 'false');
       });

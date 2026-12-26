@@ -182,6 +182,7 @@ struct LedConfig {
     uint8_t  brightness = 255;
     uint8_t  r = 196, g = 32, b = 8;
     bool     standbyOff = false;
+    bool     addonBrightness = true;
     OutputCorrection output;
     AnalogColor::Profile analog;
     // Explicit opt-in: an OTA update alone must not reinterpret an old profile.

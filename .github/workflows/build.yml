@@ -35,12 +35,13 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Check analog color precision
+      - name: Check analog color, calibration and OTA
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror -Iinclude tests/analog_color_test.cpp -o "$RUNNER_TEMP/analog-color-test"
           "$RUNNER_TEMP/analog-color-test"
           g++ -std=c++17 -Wall -Wextra -Werror -pthread -Itests/fakes -Iinclude tests/analog_calibration_test.cpp src/analog_calibration.cpp -o "$RUNNER_TEMP/analog-calibration-test"
           "$RUNNER_TEMP/analog-calibration-test"
+          node tests/ota_test.cjs
 
       - name: Cache PlatformIO - ClassicESP
         uses: actions/cache@v5
@@ -69,6 +70,16 @@ jobs:
           done
           eval "$CMD"
 
+      - name: Check playback and settings with the firmware's ArduinoJson
+        run: |
+          CXXFLAGS=(-std=c++17 -Wall -Wextra -Werror -Wno-unused-parameter -Iinclude -Itests/native
+            -I.pio/libdeps/esp32-wled-esp32-ota-quinled-rgbw/ArduinoJson/src)
+          g++ "${CXXFLAGS[@]}" -pthread -DUSE_ANALOG_PWM -DCONFIG_IDF_TARGET_ESP32 tests/playback_test.cpp \
+            src/{leds,calibration,analog_calibration,analog_demo,manager,udp_receiver,volatile_state}.cpp -o "$RUNNER_TEMP/playback-test"
+          "$RUNNER_TEMP/playback-test"
+          g++ "${CXXFLAGS[@]}" tests/storage_test.cpp src/{config,storage}.cpp -o "$RUNNER_TEMP/storage-test"
+          "$RUNNER_TEMP/storage-test"
+
       - name: Upload Artifacts - ClassicESP
         uses: actions/upload-artifact@v7
         with:
@@ -82,7 +93,8 @@ jobs:
 
   release:
     needs: build
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    # Ordinary pushes and manual builds only produce CI artifacts.
+    if: github.event_name == 'push' && github.event.created && github.ref == format('refs/tags/{0}', needs.build.outputs.app_version)
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -115,6 +127,10 @@ jobs:
             git checkout --orphan firmware-downloads
           fi
 
+          if [[ -e "releases/${APP_VERSION}" ]]; then
+            echo "::error::Firmware ${APP_VERSION} is already mirrored. Use a new version."
+            exit 1
+          fi
           mkdir -p "releases/${APP_VERSION}"
           cp ../release/* "releases/${APP_VERSION}/"
           cat > "releases/${APP_VERSION}/manifest.json" <<EOF
@@ -143,6 +159,6 @@ jobs:
           draft: false
           prerelease: ${{ needs.build.outputs.prerelease == 'true' }}
           fail_on_unmatched_files: true
-          overwrite_files: true
+          overwrite_files: false
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

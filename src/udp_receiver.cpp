@@ -32,6 +32,7 @@
 #include "leds.h"
 #include "volatile_state.h"
 #include "analog_calibration.h"
+#include "analog_demo.h"
 
 namespace {
     struct DDPHeader {
@@ -54,8 +55,8 @@ void clearBufferUDP(WiFiUDP &udp, int howMuch) {
 
 void handleDDP(WiFiUDP& udp) {
     int packetSize = udp.parsePacket();
-    if (AnalogCalibration::active()) { clearBufferUDP(udp, packetSize); return; }
-    if (packetSize < 5 || packetSize > MTU_SIZE)
+    if (AnalogCalibration::active() || AnalogDemo::active() ||
+        packetSize < static_cast<int>(sizeof(DDPHeader)) || packetSize > MTU_SIZE)
     {
         clearBufferUDP(udp, packetSize);
         return;
@@ -65,14 +66,8 @@ void handleDDP(WiFiUDP& udp) {
         Leds::tryWaitForRenderer();
     }
 
-    const bool brightnessControl = (Volatile::state.brightness != 255);
-    auto setPixel = brightnessControl ? Leds::setLed<true> : Leds::setLed<false>;
-    auto setPixelW = brightnessControl ? Leds::setLedW<true> : Leds::setLedW<false>;
-    auto setPixel16 = brightnessControl ? Leds::setLed16<true> : Leds::setLed16<false>;
-    auto setPixelW16 = brightnessControl ? Leds::setLedW16<true> : Leds::setLedW16<false>;
-
     uint8_t buffer[packetSize];
-    uint8_t* endBuffer = &(buffer[0]) + udp.read(buffer, packetSize);
+    if (udp.read(buffer, packetSize) != packetSize) return;
     DDPHeader* hdr = reinterpret_cast<DDPHeader*>(&(buffer[0]));
     auto rgb = &(buffer[0]) + sizeof(DDPHeader);
 
@@ -100,8 +95,9 @@ void handleDDP(WiFiUDP& udp) {
     uint16_t dataLen       = __builtin_bswap16(hdr->len);
     int expectedSize = sizeof(DDPHeader) + dataLen + ((hdr->flags & 0x10) ? 4 : 0);
 
-    if (packetSize < expectedSize)
+    if (packetSize < expectedSize || !dataLen)
         return;
+    const auto endBuffer = buffer + expectedSize;
 
     if (hdr->flags & 0x10) {
         rgb += 4;
@@ -115,6 +111,20 @@ void handleDDP(WiFiUDP& udp) {
     const int bytesPerLed = (isRgbw ? 4 : 3) * (is16bit ? 2 : 1);
     const int offset = channelOffset / bytesPerLed;
     const int maxLedNumber = Leds::getLedsNumber();
+    if (offset >= maxLedNumber || dataLen % bytesPerLed || channelOffset % bytesPerLed) return;
+
+    // The addon has already applied brightness and lamp balance. Claim the
+    // multiplier once, before decoding the first frame, leaving live POSTs alone.
+    const auto& led = Config::cfg.led;
+    if (!Volatile::state.live && led.addonBrightness && led.type == LedType::ANALOG_RGBCCT &&
+        hdr->type == 0x0c && (hdr->flags & 0x01) && offset == 0 && Volatile::state.brightness != 0)
+        Volatile::updateBrightness(255);
+
+    const bool brightnessControl = Leds::prepareBrightness();
+    auto setPixel = brightnessControl ? Leds::setLed<true> : Leds::setLed<false>;
+    auto setPixelW = brightnessControl ? Leds::setLedW<true> : Leds::setLedW<false>;
+    auto setPixel16 = brightnessControl ? Leds::setLed16<true> : Leds::setLed16<false>;
+    auto setPixelW16 = brightnessControl ? Leds::setLedW16<true> : Leds::setLedW16<false>;
 
     if (is16bit)
     {
@@ -149,8 +159,7 @@ void handleDDP(WiFiUDP& udp) {
 
 void handleRealTime(WiFiUDP& udp) {    
     int packetSize = udp.parsePacket();
-    if (AnalogCalibration::active()) { clearBufferUDP(udp, packetSize); return; }
-    if (packetSize < 5 || packetSize >= MTU_SIZE)
+    if (AnalogCalibration::active() || AnalogDemo::active() || packetSize < 5 || packetSize >= MTU_SIZE)
     {
         clearBufferUDP(udp, packetSize);
         return;
@@ -160,7 +169,7 @@ void handleRealTime(WiFiUDP& udp) {
         Leds::tryWaitForRenderer();
     }
 
-    const bool brightnessControl = (Volatile::state.brightness != 255);
+    const bool brightnessControl = Leds::prepareBrightness();
     auto setPixel = brightnessControl ? Leds::setLed<true> : Leds::setLed<false>;
     auto setPixelW = brightnessControl ? Leds::setLedW<true> : Leds::setLedW<false>;
 
@@ -212,8 +221,7 @@ void handleRealTime(WiFiUDP& udp) {
 void handleRAW(WiFiUDP& udp)
 {
     int packetSize = udp.parsePacket();
-    if (AnalogCalibration::active()) { clearBufferUDP(udp, packetSize); return; }
-    if (packetSize < 3 || packetSize >= MTU_SIZE)
+    if (AnalogCalibration::active() || AnalogDemo::active() || packetSize < 3 || packetSize >= MTU_SIZE)
     {
         clearBufferUDP(udp, packetSize);
         return;
@@ -223,7 +231,7 @@ void handleRAW(WiFiUDP& udp)
         Leds::tryWaitForRenderer();
     }
 
-    const bool brightnessControl = (Volatile::state.brightness != 255);
+    const bool brightnessControl = Leds::prepareBrightness();
     auto setPixel = brightnessControl ? Leds::setLed<true> : Leds::setLed<false>;
      [[maybe_unused]] auto setPixelW = brightnessControl ? Leds::setLedW<true> : Leds::setLedW<false>;
 
