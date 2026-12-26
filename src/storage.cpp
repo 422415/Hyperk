@@ -37,6 +37,9 @@ namespace {
     constexpr auto pendingPath = CONFIG_FILE ".tmp";
     bool mounted = false;
     bool primaryValid = false;
+    bool unreadable = false;
+    JsonDocument preservedProfile;
+    const char* loadStatus = "Storage unavailable. If upgrading by USB, back up previous data before using Factory Reset to initialize storage.";
 
     #if defined(ARDUINO_ARCH_ESP32)
     // LittleFS uses the partition labelled "spiffs" on these boards. A mount
@@ -56,11 +59,15 @@ namespace {
     bool readConfigFile(const char* path, JsonDocument& doc, size_t expectedSize = 0) {
         File file = LittleFS.open(path, "r");
         if (!file || (expectedSize && file.size() != expectedSize)) return false;
-        return !deserializeJson(doc, file) && doc["wifi"].is<JsonObject>() && doc["led"].is<JsonObject>();
+        if (deserializeJson(doc, file) || !doc["wifi"].is<JsonObject>() || !doc["led"].is<JsonObject>()) return false;
+        const JsonVariant type = doc["led"]["type"];
+        return type.isNull() || (type.is<uint8_t>() && type.as<uint8_t>() <= uint8_t(LedType::ANALOG_RGBCCT));
     }
 }
 
 namespace Storage {
+    const char* status() { return loadStatus; }
+    bool settingsUnreadable() { return unreadable; }
     bool begin() {
         mounted = LittleFS.begin();
         #if defined(ARDUINO_ARCH_ESP32)
@@ -73,10 +80,22 @@ namespace Storage {
 
     bool loadConfig(AppConfig& cfg) {
         JsonDocument doc;
+        unreadable = false;
+        preservedProfile.clear();
+        loadStatus = "Saved settings loaded";
         primaryValid = readConfigFile(CONFIG_FILE, doc);
         if (!primaryValid) {
-            if (!LittleFS.exists(CONFIG_FILE) && !LittleFS.exists(backupPath)) return saveConfig(cfg);
-            if (!readConfigFile(backupPath, doc)) return false;
+            if (!LittleFS.exists(CONFIG_FILE) && !LittleFS.exists(backupPath)) {
+                const bool saved = saveConfig(cfg);
+                loadStatus = saved ? "New settings initialized from defaults" : "Cannot write settings. Defaults in memory only.";
+                return saved;
+            }
+            loadStatus = "Unreadable settings. Running with defaults in memory. Check storage before saving.";
+            if (!readConfigFile(backupPath, doc)) {
+                unreadable = true;
+                return false;
+            }
+            loadStatus = "Recovered settings from the previous backup. Check values before saving.";
             Log::debug("Using previous saved settings");
         }
 
@@ -85,6 +104,8 @@ namespace Storage {
         cfg.wifi.ethernet = doc["wifi"]["ethernet"] | false;
         cfg.deviceName    = doc["deviceName"] | APP_NAME;
         cfg.extraMdnsTag  = doc["extraMdnsTag"] | "wled";
+        cfg.adminDigest = doc["adminDigest"] | "";
+        cfg.networkRollback = doc["networkRollback"] | false;
 
         cfg.led.type       = static_cast<LedType>(doc["led"]["type"] | static_cast<int>(LedType::WS2812));
         cfg.led.rgbwOrder  = static_cast<LedConfig::RgbwOrder>(doc["led"]["rgbwOrder"] | static_cast<int>(LedConfig::RgbwOrder::GRBW));
@@ -113,6 +134,10 @@ namespace Storage {
         cfg.led.b          = doc["led"]["b"] | 8;
         cfg.led.standbyOff = doc["led"]["standbyOff"] | false;
         cfg.led.addonBrightness = doc["led"]["addonBrightness"] | true;
+        cfg.led.senderLock = doc["led"]["senderLock"] | false;
+        cfg.led.phaseSpread = doc["led"]["phaseSpread"] | false;
+        cfg.led.standbyFadeMs = doc["led"]["standbyFadeMs"] | 0;
+        if (cfg.led.standbyFadeMs > 5000) cfg.led.standbyFadeMs = 0;
         cfg.led.effect     = doc["led"]["effect"] | 0;
 
         cfg.led.output.red        = doc["output"]["red"]        | cfg.led.output.red;
@@ -137,9 +162,20 @@ namespace Storage {
         cfg.led.output.analogDither = doc["output"]["analogDither"] | cfg.led.output.analogDither;
 
         const JsonObject analog = doc["analogCalibration"].as<JsonObject>();
-        cfg.led.analogCalibrationEnabled = (analog["version"] | 0) == 2 &&
-            AnalogColor::readProfile(analog, cfg.led.analog);
-        if (!cfg.led.analogCalibrationEnabled) cfg.led.analog = AnalogColor::Profile{};
+        const int version = analog["version"] | -1;
+        const bool guided = version == 2;
+        const bool validProfile = (guided || version == 0) && AnalogColor::readProfile(analog, cfg.led.analog);
+        cfg.led.analogCalibrationEnabled = guided && validProfile && (analog["enabled"] | true);
+        if (!validProfile) {
+            if (!doc["analogCalibration"].isNull()) {
+                preservedProfile.set(doc["analogCalibration"]);
+                loadStatus = "Guided profile rejected. Keeping the original until you explicitly save a new calibration.";
+            }
+            cfg.led.analog = AnalogColor::Profile{};
+        } else if (analog["interpolationMs"].is<uint8_t>()) {
+            const uint8_t extended = analog["interpolationMs"];
+            if (extended > 20 && extended <= 40) cfg.led.analog.fadeMs = extended;
+        }
 
         cfg.led.calibration.gain  = doc["calibration"]["gain"]  | 0xFF;
         cfg.led.calibration.red   = doc["calibration"]["red"]   | 0xA0;
@@ -150,7 +186,7 @@ namespace Storage {
     }
 
     bool saveConfig(const AppConfig& cfg) {
-        if (!mounted) return false;
+        if (!mounted || unreadable || preservedProfile.overflowed()) return false;
         JsonDocument doc;
 
         doc["wifi"]["ssid"]     = cfg.wifi.ssid;
@@ -158,6 +194,8 @@ namespace Storage {
         doc["wifi"]["ethernet"] = cfg.wifi.ethernet;
         doc["deviceName"]       = cfg.deviceName;
         doc["extraMdnsTag"]        = cfg.extraMdnsTag;
+        doc["adminDigest"] = cfg.adminDigest;
+        doc["networkRollback"] = cfg.networkRollback;
 
         doc["led"]["type"]       = static_cast<uint8_t>(cfg.led.type);
         doc["led"]["rgbwOrder"]  = static_cast<uint8_t>(cfg.led.rgbwOrder);
@@ -176,6 +214,9 @@ namespace Storage {
         doc["led"]["b"]          = cfg.led.b;
         doc["led"]["standbyOff"] = cfg.led.standbyOff;
         doc["led"]["addonBrightness"] = cfg.led.addonBrightness;
+        doc["led"]["senderLock"] = cfg.led.senderLock;
+        doc["led"]["phaseSpread"] = cfg.led.phaseSpread;
+        doc["led"]["standbyFadeMs"] = cfg.led.standbyFadeMs;
         doc["led"]["effect"]     = cfg.led.effect;
 
         doc["output"]["red"]        = cfg.led.output.red;
@@ -199,9 +240,18 @@ namespace Storage {
         doc["output"]["analogGamma"] = cfg.led.output.analogGamma;
         doc["output"]["analogDither"] = cfg.led.output.analogDither;
 
-        JsonObject analog = doc["analogCalibration"].to<JsonObject>();
-        analog["version"] = cfg.led.analogCalibrationEnabled ? 2 : 0;
-        AnalogColor::writeProfile(analog, cfg.led.analog);
+        if (!preservedProfile.isNull() && !cfg.led.analogCalibrationEnabled) {
+            if (!doc["analogCalibration"].set(preservedProfile.as<JsonVariantConst>())) return false;
+        } else {
+            JsonObject analog = doc["analogCalibration"].to<JsonObject>();
+            analog["version"] = cfg.led.analogCalibrationEnabled ? 2 : 0;
+            AnalogColor::writeProfile(analog, cfg.led.analog);
+            // Alpha1 rejects the entire calibration if fadeMs exceeds 20.
+            if (cfg.led.analog.fadeMs > 20) {
+                analog["fadeMs"] = 20;
+                analog["interpolationMs"] = cfg.led.analog.fadeMs;
+            }
+        }
 
         doc["calibration"]["gain"]  = cfg.led.calibration.gain;
         doc["calibration"]["red"]   = cfg.led.calibration.red;
@@ -229,6 +279,7 @@ namespace Storage {
         }
         if (!LittleFS.rename(pendingPath, CONFIG_FILE)) return false;
         primaryValid = true;
+        if (cfg.led.analogCalibrationEnabled) preservedProfile.clear();
         return true;
     }
 
@@ -238,6 +289,8 @@ namespace Storage {
             if (LittleFS.exists(path) && !LittleFS.remove(path)) return false;
         }
         primaryValid = false;
+        unreadable = false;
+        preservedProfile.clear();
         return true;
     }
 };

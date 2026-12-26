@@ -42,7 +42,7 @@ async function scanWifi() {
     if (res.status === 200) {
         const nets = await res.json();
 
-        let html = '<option value="">-- Select network --</option>';
+        const options = [new Option('-- Select network --', '')];
 
         if (Array.isArray(nets)){
             nets.sort((a, b) => b.rssi - a.rssi).forEach(n => {
@@ -51,14 +51,14 @@ async function scanWifi() {
                             n.rssi > -70  ? 'good'      :
                             n.rssi > -80  ? 'fair'      :
                                             'poor';
-                html += `<option value="${n.ssid}">${n.ssid} (${n.rssi} dBm – ${q})</option>`;
+                options.push(new Option(n.ssid + ' (' + n.rssi + ' dBm – ' + q + ')', n.ssid));
             });
         }
 
-        html += '<option value="CUSTOM">Custom SSID...</option>';
+        options.push(new Option('Custom SSID...', 'CUSTOM'));
 
         const prev = select.value;
-        select.innerHTML = html;
+        select.replaceChildren(...options);
 
         if (prev) select.value = prev;
 

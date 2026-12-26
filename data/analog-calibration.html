@@ -17,8 +17,26 @@
     </div>
     <p id="profile-status" class="notice">Loading the device’s saved calibration…</p>
     <div id="status" role="status" aria-live="polite">Opening this page does not change the lights.</div>
+    <details id="pairing" class="fine">
+      <summary>Compare two lamps</summary>
+      <p>Enter the other lamp’s local address. Each lamp keeps its own adjustments. Stop on the first lamp stops both tests. Stop or Save on the second lamp ends mirroring.</p>
+      <label>Second controller <input type="text" id="peer-address" placeholder="lamp2.local or 192.168.1.20"></label>
+      <button type="button" id="connect-peer">Open second lamp</button>
+      <button type="button" id="disconnect-peer" hidden>Close second lamp</button>
+      <label><input type="checkbox" id="sync-peer" disabled> Mirror tests and Stop from the first lamp</label>
+      <p class="hint" id="peer-status" role="status"></p>
+    </details>
+    <div id="lamp-pair"><div>
     <fieldset id="workspace" disabled>
       <legend class="sr-only">Guided light calibration</legend>
+      <details class="fine">
+        <summary>Profile backup and color engine</summary>
+        <p>Export saves this lamp’s current guided draft as a file. Import loads a draft for review. Save activates it. Network and standby settings stay on this lamp.</p>
+        <button type="button" id="export">Export draft</button>
+        <label>Import a guided profile <input type="file" id="import" accept=".json,application/json"></label>
+        <button type="button" id="legacy">Switch to saved legacy corrections</button>
+        <p class="hint">Switching color engines changes how standby brightness is scaled. Check standby afterward. You can reactivate the guided profile by saving again.</p>
+      </details>
       <nav class="steps" aria-label="Calibration steps">
         <button type="button" data-step="0" aria-current="step"><span>01</span> Check channels</button>
         <button type="button" data-step="1"><span>02</span> Balance RGB</button>
@@ -94,7 +112,7 @@
             <details class="fine">
               <summary>Experimental options · off by default</summary>
               <label><input type="checkbox" id="precision"> 9,765 Hz · 13-bit PWM</label>
-              <p class="hint">Standard is 19,531 Hz · 12-bit. Changing frequency can briefly interrupt output or cause audible noise. Recheck the recorded levels after changing modes.</p>
+              <p class="hint">Standard is 19,531 Hz · 12-bit. Both modes take 16-bit values. The lower frequency lengthens the shortest pulse without increasing the input precision. Changing frequency can briefly interrupt output or cause audible noise. Recheck the recorded levels after changing modes.</p>
               <label for="fadeMs">Playback interpolation <output id="fadeMs-value"></output></label>
               <select id="fadeMs"><option value="0">Off</option></select>
               <p class="hint">Blends consecutive live frames in linear light. Test during playback after saving. Longer fades add delay.</p>
@@ -115,23 +133,23 @@
         </div>
         <aside class="test-console">
           <p class="eyebrow">LIVE LAMP TEST</p><h3 id="pattern-name">Red channel</h3>
-          <label for="test-level">Test brightness <output for="test-level" id="test-level-value">10%</output></label>
-          <input id="test-level" type="range" min="0" max="100" step="0.01" value="10">
+          <div class="quick-test"><div><label for="test-level">Test brightness <output for="test-level" id="test-level-value">10%</output></label>
+          <input id="test-level" type="range" min="0" max="100" step="0.01" value="10"></div><button type="button" id="stop" disabled>Stop test</button></div>
           <div class="levels"><button type="button" data-level="0.25">0.25%</button><button type="button" data-level="0.5">0.5%</button><button type="button" data-level="3">3%</button><button type="button" data-level="10">10%</button></div>
           <label for="balance">Lamp balance for tests</label>
           <input id="balance" type="number" min="0" max="1" value="1" step="0.01" required>
           <p class="hint" id="effective-level"></p>
           <p class="hint">Percent of linear light output. This does not change playback brightness.</p>
           <button type="button" class="primary" id="preview">Start selected test</button>
-          <button type="button" id="stop" disabled>Stop test</button>
           <div class="ab"><button type="button" id="saved">Saved</button><button type="button" id="draft">Draft</button></div>
           <p id="compare-note" class="hint"></p>
-          <p class="hint">While testing, this lamp ignores video colors. Stop restores standby; an active sender resumes on its next frame. If the page disconnects, testing ends within 15 seconds.</p>
+          <p class="hint">While testing, this lamp ignores video colors. Stop restores standby. An active sender resumes on its next frame. If the page disconnects, testing ends within 15 seconds.</p>
         </aside>
       </div>
       <footer class="actions"><span id="draft-status">Draft · nothing saved</span><div><button type="button" id="cancel">Discard draft</button><button type="button" class="primary" id="save">Save calibration & finish</button></div></footer>
     </fieldset>
-    <details class="about"><summary>What the new calibration changes</summary><p>RGB16 arrives from the AnimeJaNai addon with gamma 2.2. The controller decodes it once, mixes and trims in linear light, and drives 12-bit PWM with fractional duty. The fractional part provides finer average brightness; it is not a native 16-bit PWM timer. No on-screen preview can predict your strip’s spectrum or the color of your wall.</p><p>Saving activates this new engine. Until then, existing saved calibration remains in use. Network, firmware update, and standby settings are kept.</p></details>
+    </div><iframe title="Second lamp calibration" id="peer" hidden></iframe></div>
+    <details class="about"><summary>What the new calibration changes</summary><p>RGB16 arrives from the AnimeJaNai addon with gamma 2.2. The controller decodes it once, mixes and trims in linear light, and drives 12-bit PWM with fractional duty. The fractional part provides finer average brightness. No on-screen preview can predict your strip’s spectrum or the color of your wall.</p><p>Saving activates this new engine. Until then, existing saved calibration remains in use. Network, firmware update, and standby settings are kept.</p></details>
   </main>
 </body>
 </html>

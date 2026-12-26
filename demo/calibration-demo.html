@@ -1,0 +1,845 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Light calibration · Hyperk</title>
+  <style>
+:root { color-scheme: dark; --bg:#121518; --panel:#1c2227; --line:#364047; --muted:#abb5bb; --text:#f1f3ed; --accent:#d3e4ad; font:16px/1.55 system-ui,sans-serif; }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--text); }
+a { color:var(--text); text-decoration:none; }
+a:hover { text-decoration:underline; }
+button,input { font:inherit; }
+button { padding:.65rem 1rem; border:1px solid #56626b; border-radius:7px; color:var(--text); background:#252e35; cursor:pointer; line-height:1.35; }
+button:hover { background:#34414a; }
+button:focus-visible,a:focus-visible,input:focus-visible,summary:focus-visible { outline:3px solid var(--accent); outline-offset:4px; }
+button:disabled { opacity:.45; cursor:default; }
+button.primary { color:#192018; background:var(--accent); border-color:var(--accent); font-weight:650; }
+button.primary:hover { background:#e2efc6; }
+.topbar { padding:1rem 4vw; border-bottom:1px solid var(--line); display:flex; justify-content:space-between; gap:1rem; }
+.topbar span { color:var(--muted); margin-left:.4rem; }
+main { max-width:1180px; margin:auto; padding:2.5rem 2rem; }
+.intro { display:flex; justify-content:space-between; gap:2rem; align-items:center; }
+.eyebrow { font-size:.72rem; letter-spacing:.14em; font-weight:700; color:var(--accent); margin:0 0 .6rem; }
+h1 { font-size:clamp(1.9rem,4vw,2.7rem); line-height:1.15; letter-spacing:-.035em; margin:.3rem 0 .8rem; }
+h2 { font-size:1.65rem; line-height:1.25; letter-spacing:-.025em; margin:0 0 1rem; }
+h3 { margin:.2rem 0 1.5rem; font-size:1.2rem; }
+p { margin:0 0 1.1rem; }
+.lede { color:var(--muted); max-width:42rem; }
+.hardware { flex:0 0 245px; padding:1rem; border-left:2px solid var(--accent); }
+.hardware strong { display:block; font-size:.95rem; }
+.hardware span { display:block; font-size:.8rem; color:var(--muted); margin-top:.4rem; }
+.notice { border-left:3px solid #8ca3b3; background:#202a32; padding:.85rem 1rem; font-size:.9rem; }
+#status { color:var(--muted); margin:1rem 0; min-height:1.55em; }
+#status.error { color:#ffb4a5; }
+#status.live { color:var(--accent); }
+fieldset { margin:0; padding:0; border:0; min-width:0; }
+.steps { display:grid; grid-template-columns:repeat(4,1fr); gap:.5rem; margin:1.5rem 0; }
+.steps button { background:none; text-align:left; border-color:var(--line); padding:.8rem; }
+.steps span { color:var(--muted); margin-right:.5rem; font-size:.8rem; }
+.steps button[aria-current="step"] { border-color:var(--accent); background:#283127; }
+.layout { display:grid; grid-template-columns:minmax(0,1fr) 280px; gap:1.25rem; align-items:start; }
+.panels { background:var(--panel); border:1px solid var(--line); padding:2rem; border-radius:10px; min-height:445px; }
+[hidden] { display:none !important; }
+.hint { font-size:.84rem; color:var(--muted); margin:1rem 0; }
+.channel-buttons { display:flex; flex-wrap:wrap; gap:.7rem; margin:1.5rem 0; }
+.channel-buttons button { flex:1 1 135px; text-align:left; border-top-width:3px; }
+.channel-buttons small { display:block; color:var(--muted); font-size:.75rem; }
+.red { border-top-color:#f08578; }.green { border-top-color:#9acb9a; }.blue { border-top-color:#9bbff0; }.warm { border-top-color:#f5c17e; }.cool { border-top-color:#e1e8f1; }
+button[aria-pressed="true"] { outline:2px solid var(--accent); outline-offset:2px; }
+.controls { margin:1.4rem 0; }
+label { display:flex; justify-content:space-between; gap:1rem; margin:.8rem 0 .3rem; font-weight:600; font-size:.9rem; }
+output { color:var(--accent); font-variant-numeric:tabular-nums; white-space:nowrap; }
+input[type="range"] { width:100%; margin:.5rem 0; accent-color:var(--accent); cursor:pointer; }
+.ends { display:flex; justify-content:space-between; gap:1rem; color:var(--muted); font-size:.75rem; margin-bottom:1.3rem; }
+.ab { display:flex; gap:.7rem; }.ab button { flex:1; }
+.test-console { border:1px solid var(--line); border-radius:10px; padding:1.3rem; position:sticky; top:1rem; }
+.test-console button { display:block; width:100%; margin:.7rem 0; }
+.test-console .hint:last-child { margin-bottom:0; }
+.next { margin-top:.7rem; }
+.colors { display:flex; flex-wrap:wrap; gap:.5rem; margin:1.5rem 0; }
+.colors button { font-size:.85rem; padding:.5rem .8rem; }
+.review { border-top:1px solid var(--line); padding-top:1rem; font-size:.9rem; }
+.review p { color:var(--muted); margin-top:.4rem; }
+.fine { border-top:1px solid var(--line); margin:1.3rem 0; padding-top:1rem; }
+.fine summary { font-weight:600; color:var(--accent); }
+.fine details { margin-top:1.5rem; }
+.fine label:has(input[type="checkbox"]) { justify-content:flex-start; align-items:center; gap:.6rem; }
+input[type="checkbox"] { width:1.15rem; height:1.15rem; accent-color:var(--accent); }
+select,input[type="number"] { width:100%; min-width:0; background:var(--bg); border:1px solid var(--line); border-radius:6px; color:var(--text); padding:.55rem; font:inherit; }
+.numbers { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:.45rem; margin-bottom:1rem; }
+.numbers label { display:block; font-weight:400; font-size:.8rem; color:var(--muted); }
+.levels { display:grid; grid-template-columns:1fr 1fr; gap:.45rem; margin:.75rem 0; }
+.levels button,.test-console .ab button { margin:0; font-size:.85rem; padding:.55rem .3rem; }
+#effective-level { color:var(--accent); margin:.5rem 0; }
+.fine input:invalid { border-color:#ffb4a5; }
+.fine .ab { flex-wrap:wrap; }
+.actions { display:flex; align-items:center; justify-content:space-between; gap:1rem; padding:1.5rem 0; }
+.actions span { font-size:.85rem; color:var(--muted); }
+.actions button { margin-left:.5rem; }
+.about { border-top:1px solid var(--line); padding-top:1rem; color:var(--muted); font-size:.85rem; }
+summary { cursor:pointer; color:var(--text); margin-bottom:1rem; }
+.sr-only { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; }
+@media(max-width:800px) { main { padding:1.5rem 1rem; }.intro { display:block; }.hardware { border:0; padding:0 0 1rem; }.hardware strong,.hardware span { display:inline; margin-right:.5rem; }.layout { grid-template-columns:1fr; }.test-console { position:static; }.steps { grid-template-columns:repeat(2,1fr); }.panels { padding:1.25rem; min-height:0; }.actions { align-items:stretch; flex-direction:column; }.actions div { display:flex; gap:.5rem; }.actions button { margin:0; flex:1; }.topbar { font-size:.85rem; }.topbar span { display:none; } }
+#workspace input:invalid { outline:2px solid #ff927c; outline-offset:2px; }
+#workspace input, #pairing input { max-width:100%; }
+#workspace input:invalid, #workspace button { scroll-margin-bottom:7rem; }
+#lamp-pair > div { min-width:0; }
+#peer { width:100%; height:85vh; border:1px solid var(--line); border-radius:.75rem; }
+#pairing { margin-bottom:1rem; }
+#pairing input[type=text] { padding:.6rem; color:inherit; background:var(--bg); border:1px solid var(--line); }
+#pairing button { margin:.5rem 0; }
+.quick-test label { margin-top:0; }
+@media(min-width:1050px) {
+  main:has(.paired) { max-width:1700px; }
+  .paired { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:1rem; }
+  .paired .layout { grid-template-columns:minmax(0,1fr); }
+  .paired .test-console { grid-row:1; position:static; }
+  .paired .steps { grid-template-columns:repeat(2,1fr); }
+  #peer { position:sticky; top:1rem; }
+}
+@media(max-width:800px) {
+  body { padding-bottom:7rem; }
+  .quick-test { position:fixed; bottom:0; left:0; right:0; z-index:3; display:flex; gap:1rem; align-items:center; padding:.8rem 1rem calc(.8rem + env(safe-area-inset-bottom)); background:var(--panel); border-top:1px solid var(--line); }
+  .quick-test div { flex:1; min-width:0; }
+  .quick-test label { font-size:.82rem; }
+  .quick-test input { margin-bottom:0; }
+  .quick-test #stop { width:auto; margin:0; }
+  #peer { height:80vh; }
+}
+
+</style>
+
+
+<script>
+(() => {
+  const demoConfig = {"ssid": "Theater WiFi", "architecture": "ESP32", "board": "esp32-wled-esp32-ota-quinled-rgbw", "version": "0.0.5-quinled.4-alpha2-demo", "segments": [{"data": 2, "clock": 0, "startIndex": 0}], "segmentSupported": 0, "apMode": false, "type": 3, "rgbwOrder": 1, "numLeds": 1, "relay-gpio": -1, "relay-inverted": false, "brightness": 255, "r": 255, "g": 255, "b": 0, "standbyOff": false, "analogCalibrationEnabled": false, "addonBrightness": true, "phaseSpread": false, "senderLock": false, "standbyFadeMs": 0, "networkRollback": false, "passwordSet": false, "storage": "Offline demo. Changes last until you leave this page.", "effect": 0, "deviceName": "hyperk-demo", "extraMdnsTag": "wled", "ethernetEnabled": false, "calGain": 255, "calRed": 176, "calGreen": 176, "calBlue": 112, "outputRed": 255, "outputGreen": 255, "outputBlue": 255, "outputWhite": 255, "outputWarmWhite": 0, "outputColdWhite": 255, "outputRedToGreen": 0, "outputRedToBlue": 0, "outputGreenToRed": 0, "outputGreenToBlue": 0, "outputBlueToRed": 0, "outputBlueToGreen": 0, "analogGamma": 2.2, "analogDither": true, "cctNeutralThreshold": 24, "cctNeutralFeather": 16, "cctWarmKelvin": 3000, "cctColdKelvin": 6500, "cctTargetKelvin": 6500, "rgbToWhiteConversion": false};
+  let demoUntil = 0, demoMode = 1, demoPeriod = 3000;
+  let profile = {red:1,green:1,blue:1,whiteLevel:1,warmFraction:0,whiteMix:0,warmTrim:1,coolTrim:1,
+    precision:false,fadeMs:0,compensate:false,matrixEnabled:false,onset:[0,0,0,0,0],matrix:[1,0,0,0,1,0,0,0,1]};
+  navigator.sendBeacon = () => true;
+
+  function jsonResponse(data, status = 200) {
+    return new Response(JSON.stringify(data), {
+      status,
+      headers: { "Content-Type": "application/json" }
+    });
+  }
+
+  function textResponse(data, status = 200) {
+    return new Response(data, {
+      status,
+      headers: { "Content-Type": "text/plain" }
+    });
+  }
+
+  function readPath(input) {
+    const raw = typeof input === "string" ? input : (input && input.url) || "";
+    try {
+      return new URL(raw, window.location.href).pathname;
+    }
+    catch (_) {
+      return raw;
+    }
+  }
+
+  function isPath(path, target) {
+    return path === target || path.endsWith(target);
+  }
+
+  function clamp(value) {
+    const parsed = Number(value);
+    if (!Number.isFinite(parsed)) return 0;
+    return Math.max(0, Math.min(255, Math.round(parsed)));
+  }
+
+  function scaled(value, gain) {
+    return clamp((Number(value || 0) * Number(gain || 0)) / 255);
+  }
+
+  async function paramsFromBody(init) {
+    const body = init && init.body;
+    if (body instanceof URLSearchParams) return body;
+    if (typeof body === "string") return new URLSearchParams(body);
+    return new URLSearchParams();
+  }
+
+  function formatChannelValues(values) {
+    const [r, g, b, w] = values.map(clamp);
+    return `R ${r} / G ${g} / B ${b} / W ${w}`;
+  }
+
+  function displayColor(values) {
+    const [r, g, b, w] = values.map(clamp);
+    return [clamp(r + w), clamp(g + w), clamp(b + w)];
+  }
+
+  function setSwatchColor(swatch, values) {
+    const [r, g, b] = displayColor(values);
+    swatch.style.background = `rgb(${r}, ${g}, ${b})`;
+  }
+
+  function updatePreview(title, values, requestedValues = null) {
+    const referenceSwatch = document.getElementById("output-reference-swatch");
+    const outputSwatch = document.getElementById("output-preview-swatch");
+    const text = document.getElementById("output-preview-text");
+    if (!referenceSwatch || !outputSwatch || !text) return;
+
+    const [r, g, b, w] = values.map(clamp);
+    const referenceValues = requestedValues || values;
+
+    setSwatchColor(referenceSwatch, referenceValues);
+    setSwatchColor(outputSwatch, [r, g, b, w]);
+    text.innerHTML = "";
+
+    const titleLine = document.createElement("div");
+    titleLine.className = "output-preview-label";
+    titleLine.textContent = title;
+    text.appendChild(titleLine);
+
+    const requestLine = document.createElement("div");
+    requestLine.textContent = `Screen reference: ${formatChannelValues(referenceValues)}`;
+    text.appendChild(requestLine);
+
+    const outputLine = document.createElement("div");
+    outputLine.className = "output-preview-output";
+    outputLine.textContent = `After tuning: ${formatChannelValues([r, g, b, w])}`;
+    text.appendChild(outputLine);
+  }
+
+  async function handleCorrectedPreview(init) {
+    return jsonResponse({ status: "ok" });
+  }
+
+  async function handleRawPreview(init) {
+    return jsonResponse({ status: "ok" });
+  }
+
+  async function handleSaveConfig(init) {
+    const p = await paramsFromBody(init);
+    p.forEach((value, key) => {
+      if (typeof demoConfig[key] === "boolean") demoConfig[key] = value === "1";
+      else if (Object.hasOwn(demoConfig, key)) {
+        const numeric = Number(value);
+        demoConfig[key] = Number.isFinite(numeric) && value.trim() !== "" ? numeric : value;
+      }
+    });
+    if (p.get("adminPassword")) demoConfig.passwordSet = true;
+    if (p.get("removePassword")==="1") demoConfig.passwordSet = false;
+    return jsonResponse({ status: "saved" });
+  }
+
+  window.fetch = async (input, init = {}) => {
+    const raw = typeof input === "string" ? input : (input && input.url) || "";
+    const path = readPath(input);
+
+    if (isPath(path, "/api/get_current_config")) {
+      return jsonResponse({ config: demoConfig });
+    }
+    if (isPath(path, "/api/analog_demo_stop")) {
+      demoUntil = 0;
+      return jsonResponse({});
+    }
+    if (isPath(path, "/api/analog_demo")) {
+      if (init.method === "POST") {
+        const p = await paramsFromBody(init);
+        demoMode = Number(p.get("mode"));
+        demoPeriod = Number(p.get("periodMs"));
+        demoUntil = Date.now() + 60000;
+      }
+      return jsonResponse({active:Date.now() < demoUntil, mode:demoMode, periodMs:demoPeriod});
+    }
+    if (isPath(path, "/api/analog_calibration")) {
+      const p = await paramsFromBody(init);
+      if (p.get("action") === "save") {
+        profile = JSON.parse(p.get("profile"));
+        demoConfig.analogCalibrationEnabled = true;
+      }
+      if (p.get("action") === "legacy") demoConfig.analogCalibrationEnabled = false;
+      return jsonResponse({deviceName:demoConfig.deviceName, supported:true,
+        enabled:demoConfig.analogCalibrationEnabled, profile});
+    }
+    if (isPath(path, "/api/test_corrected_color")) {
+      return handleCorrectedPreview(init);
+    }
+    if (isPath(path, "/api/test_color")) {
+      return handleRawPreview(init);
+    }
+    if (isPath(path, "/save_config")) {
+      return handleSaveConfig(init);
+    }
+    if (isPath(path, "/save_wifi")) {
+      return jsonResponse({ status: "reboot" });
+    }
+    if (isPath(path, "/api/wifi_scan")) {
+      return jsonResponse([
+        { ssid: "Theater WiFi", rssi: -44 },
+        { ssid: "Basement Node", rssi: -52 },
+        { ssid: "Middle Floor Node", rssi: -71 }
+      ]);
+    }
+    if (isPath(path, "/api/stats")) {
+      return jsonResponse({ VERSION: demoConfig.version, OTA: "Offline demo. No firmware was written.", OTA_PENDING: false });
+    }
+    if (isPath(path, "/ota")) {
+      return textResponse("DEMO OTA OK");
+    }
+    if (isPath(path, "/api/factory_reset")) {
+      return jsonResponse({ status: "reboot" });
+    }
+    if (raw.includes("api.github.com/repos/422415/Hyperk/releases")) {
+      return jsonResponse([{
+        tag_name: demoConfig.version,
+        prerelease: false,
+        assets: [{
+          name: "OTA_Hyperk_" + demoConfig.version + "_" + demoConfig.board + ".bin",
+          digest: "sha256:" + "a".repeat(64),
+          browser_download_url: "https://example.invalid/demo.bin"
+        }]
+      }]);
+    }
+    if (raw.startsWith("https://raw.githubusercontent.com/422415/Hyperk/")) {
+      return textResponse("demo firmware");
+    }
+
+    return textResponse("Not mocked", 404);
+  };
+
+  window.XMLHttpRequest = function DemoXMLHttpRequest() {
+    const xhr = {
+      upload: {},
+      headers: {}
+    };
+    xhr.open = function(method, url) {
+      this.method = method;
+      this.url = url;
+      this.status = 0;
+      this.responseText = "";
+    };
+    xhr.setRequestHeader = function(name, value) {
+      this.headers[name] = value;
+    };
+    xhr.send = function(body) {
+      const total = body && body.size ? body.size : 100;
+      setTimeout(() => {
+        if (this.upload && typeof this.upload.onprogress === "function") {
+          this.upload.onprogress({ lengthComputable: true, loaded: total, total });
+        }
+        this.status = 200;
+        this.responseText = "DEMO OTA OK";
+        if (typeof this.onload === "function") this.onload();
+      }, 350);
+    };
+    return xhr;
+  };
+})();
+</script>
+</head>
+<body>
+  <header class="topbar"><a href="settings-demo.html">Hyperk <span>/ Light calibration</span></a><a href="settings-demo.html">Device settings</a></header>
+  <main><p>Offline demo. No lamp is connected. Changes last until you leave this page.</p>
+    <div class="intro">
+      <div><p class="eyebrow" id="device-name">QUINLED AN-PENTA-PLUS</p><h1>Make the light feel right.</h1>
+        <p class="lede">Calibrate one lamp at a time, on the wall where you watch. These settings travel with this controller.</p></div>
+      <div class="hardware"><strong id="pwm-label">19.5 kHz · 12-bit PWM</strong><span>16-bit color input · fractional duty enabled</span></div>
+    </div>
+    <p id="profile-status" class="notice">Loading the device’s saved calibration…</p>
+    <div id="status" role="status" aria-live="polite">Opening this page does not change the lights.</div>
+    <details hidden id="pairing" class="fine">
+      <summary>Compare two lamps</summary>
+      <p>Enter the other lamp’s local address. Each lamp keeps its own adjustments. Stop on the first lamp stops both tests. Stop or Save on the second lamp ends mirroring.</p>
+      <label>Second controller <input type="text" id="peer-address" placeholder="lamp2.local or 192.168.1.20"></label>
+      <button type="button" id="connect-peer">Open second lamp</button>
+      <button type="button" id="disconnect-peer" hidden>Close second lamp</button>
+      <label><input type="checkbox" id="sync-peer" disabled> Mirror tests and Stop from the first lamp</label>
+      <p class="hint" id="peer-status" role="status"></p>
+    </details>
+    <div id="lamp-pair"><div>
+    <fieldset id="workspace" disabled>
+      <legend class="sr-only">Guided light calibration</legend>
+      <details class="fine">
+        <summary>Profile backup and color engine</summary>
+        <p>Export saves this lamp’s current guided draft as a file. Import loads a draft for review. Save activates it. Network and standby settings stay on this lamp.</p>
+        <button type="button" id="export">Export draft</button>
+        <label>Import a guided profile <input type="file" id="import" accept=".json,application/json"></label>
+        <button type="button" id="legacy">Switch to saved legacy corrections</button>
+        <p class="hint">Switching color engines changes how standby brightness is scaled. Check standby afterward. You can reactivate the guided profile by saving again.</p>
+      </details>
+      <nav class="steps" aria-label="Calibration steps">
+        <button type="button" data-step="0" aria-current="step"><span>01</span> Check channels</button>
+        <button type="button" data-step="1"><span>02</span> Balance RGB</button>
+        <button type="button" data-step="2"><span>03</span> Match white</button>
+        <button type="button" data-step="3"><span>04</span> Check & save</button>
+      </nav>
+      <div class="layout">
+        <div class="panels">
+          <section data-panel="0">
+            <p class="eyebrow">01 / KNOW YOUR CHANNELS</p><h2>Five outputs. Five simple checks.</h2>
+            <p>Each button lights just that emitter, bypassing color trims. Check that the actual strip shows the named color. If it does not, correct the wiring before balancing color.</p>
+            <div class="channel-buttons">
+              <button type="button" data-pattern="3" class="red">Test red <small>R</small></button>
+              <button type="button" data-pattern="4" class="green">Test green <small>G</small></button>
+              <button type="button" data-pattern="5" class="blue">Test blue <small>B</small></button>
+              <button type="button" data-pattern="6" class="warm">Test warm white <small>WW</small></button>
+              <button type="button" data-pattern="7" class="cool">Test cool white <small>CW</small></button>
+            </div>
+            <p class="hint">Use the same room lighting and projector mode you normally watch with. Start at low test brightness.</p>
+            <details class="fine">
+              <summary>Find each channel’s first visible light</summary>
+              <p>Choose a channel above, then start at zero. Increase slowly until you can repeatedly see that color on the wall. Check again from zero before recording it.</p>
+              <button type="button" id="dark-start">Start red at zero</button>
+              <label for="low">Raw level <output id="low-value">0 / 65535</output></label>
+              <input id="low" type="range" min="0" max="655" value="0">
+              <div class="ab"><button type="button" id="minus">−1</button><button type="button" id="plus">+1</button><button type="button" id="record">Record</button></div>
+              <output id="recorded" aria-live="polite"></output>
+              <p class="hint">This test bypasses all trims and correction. Recording changes the draft only. Select the next channel to repeat at zero.</p>
+              <button type="button" id="dark-stop">Return to normal test level</button>
+            </details>
+            <button type="button" class="primary next" data-next="1">Continue to RGB balance →</button>
+          </section>
+          <section data-panel="1" hidden>
+            <p class="eyebrow">02 / YOUR NEUTRAL REFERENCE</p><h2>Start with white made from RGB.</h2>
+            <p>Show a neutral gray or white reference on the projector. Turn on the RGB reference and compare the light reflected from the wall. Reduce the color that looks too strong; keep at least one trim at 100% when possible.</p>
+            <button type="button" data-pattern="1">Show RGB reference</button>
+            <div class="controls">
+              <label for="red">Red output <output for="red" id="red-value">100%</output></label><input id="red" data-profile type="range" min="0" max="100" step="0.1" value="100">
+              <label for="green">Green output <output for="green" id="green-value">100%</output></label><input id="green" data-profile type="range" min="0" max="100" step="0.1" value="100">
+              <label for="blue">Blue output <output for="blue" id="blue-value">100%</output></label><input id="blue" data-profile type="range" min="0" max="100" step="0.1" value="100">
+            </div>
+            <p class="hint">Too pink? Reduce red or blue. Too green? Reduce green. A phone or laptop screen is not a calibrated white reference. Visual matching improves consistency; a meter is needed to establish color accuracy.</p>
+            <button type="button" class="primary next" data-next="2">Continue to white LEDs →</button>
+          </section>
+          <section data-panel="2" hidden>
+            <p class="eyebrow">03 / MATCH BEFORE YOU MIX</p><h2>Make the white LEDs agree with RGB.</h2>
+            <p>Switch between A and B at the same test brightness. Adjust B until its tint and brightness are as close to A as possible.</p>
+            <div class="ab"><button type="button" data-pattern="1">A · RGB reference</button><button type="button" data-pattern="2">B · White LEDs</button></div>
+            <div class="colors"><button type="button" data-pattern="9">Alternate A / B every 2 seconds</button><button type="button" data-pattern="10">Sweep white share 0–100–0%</button></div>
+            <div class="controls">
+              <label for="warmFraction">Warm share <output for="warmFraction" id="warmFraction-value">0%</output></label><input id="warmFraction" data-profile type="range" min="0" max="100" step="0.1" value="0">
+              <div class="ends"><span>Cool LEDs only</span><span>Warm LEDs only</span></div>
+              <label for="whiteLevel">White LED output <output for="whiteLevel" id="whiteLevel-value">100%</output></label><input id="whiteLevel" data-profile type="range" min="0" max="100" step="0.1" value="100">
+              <label for="warmTrim">Warm LED trim <output id="warmTrim-value"></output></label><input id="warmTrim" data-profile type="range" min="0" max="100" step="0.1" value="100">
+              <label for="coolTrim">Cool LED trim <output id="coolTrim-value"></output></label><input id="coolTrim" data-profile type="range" min="0" max="100" step="0.1" value="100">
+            </div>
+            <p class="hint">Your strip’s nominal endpoints are about 2800 K and 6500 K. This is a blend control, not a measured Kelvin setting. If B is too dim even at 100%, reduce the three RGB trims together in step 2 and compare again.</p>
+            <p class="notice">If the white LEDs keep a green or pink tint that you cannot match, leave their playback share at 0% in the next step. Warm/cool blending cannot correct every tint.</p>
+            <button type="button" class="primary next" data-next="3">Continue to playback checks →</button>
+          </section>
+          <section data-panel="3" hidden>
+            <p class="eyebrow">04 / BRING IT TOGETHER</p><h2>Choose the white share. Check the shadows.</h2>
+            <p>Decide how much of the shared neutral part of a color the white LEDs supply. With the standard settings, pure red, green and blue stay on RGB. Start at 0%, then increase only if you matched the whites in step 3.</p>
+            <div class="controls">
+              <label for="whiteMix">White share during playback <output for="whiteMix" id="whiteMix-value">0%</output></label><input id="whiteMix" data-profile type="range" min="0" max="100" step="0.1" value="0">
+              <div class="ends"><span>All RGB</span><span>All shared white on WW/CW</span></div>
+            </div>
+            <p class="hint">Neutral, warm and cool use the Theater Lighting test colors. To match a lamp’s test level, multiply playback brightness by its balance. For example, 25% × 0.5 gives 12.5%.</p>
+            <div class="colors" id="references" aria-label="Playback test colors"></div>
+            <button type="button" id="ramp">Run a slow shadow ramp</button>
+            <button type="button" data-pattern="11">Fade selected color from dark to bright</button>
+            <p class="hint">Each fade lasts eight seconds including the return to black. The shadow test caps the peak at 3% and preserves your test level.</p>
+            <details class="fine">
+              <summary>Experimental options · off by default</summary>
+              <label><input type="checkbox" id="precision"> 9,765 Hz · 13-bit PWM</label>
+              <p class="hint">Standard is 19,531 Hz · 12-bit. Both modes take 16-bit values. The lower frequency lengthens the shortest pulse without increasing the input precision. Changing frequency can briefly interrupt output or cause audible noise. Recheck the recorded levels after changing modes.</p>
+              <label for="fadeMs">Playback interpolation <output id="fadeMs-value"></output></label>
+              <select id="fadeMs"><option value="0">Off</option></select>
+              <p class="hint">Blends consecutive live frames in linear light. Test during playback after saving. Longer fades add delay.</p>
+              <label><input type="checkbox" id="compensate"> Apply recorded shadow levels</label>
+              <p class="hint">Record only repeatable results from step 1. Zero leaves a channel unchanged. Black stays black. Check the shadow ramp for a sudden jump.</p>
+              <div id="onsets" class="numbers"></div>
+              <button type="button" id="clear-levels">Clear recorded levels</button>
+              <details>
+                <summary>Measured RGB correction</summary>
+                <p class="hint">Use a colorimeter-derived 3 × 3 matrix only. Rows are output R, G, B. Columns are input R, G, B. Values from −2 to 2 act on linear RGB before white extraction. Out-of-range colors clip.</p>
+                <label><input type="checkbox" id="matrixEnabled"> Apply color matrix</label>
+                <div id="matrix" class="numbers"></div>
+                <button type="button" id="identity">Restore identity matrix</button>
+              </details>
+            </details>
+            <div class="review"><strong>Save changes only for this lamp.</strong><p>The new calibration will apply to playback and standby. Playback brightness, distance compensation, and scene timing remain controls in the addon.</p></div>
+          </section>
+        </div>
+        <aside class="test-console">
+          <p class="eyebrow">LIVE LAMP TEST</p><h3 id="pattern-name">Red channel</h3>
+          <div class="quick-test"><div><label for="test-level">Test brightness <output for="test-level" id="test-level-value">10%</output></label>
+          <input id="test-level" type="range" min="0" max="100" step="0.01" value="10"></div><button type="button" id="stop" disabled>Stop test</button></div>
+          <div class="levels"><button type="button" data-level="0.25">0.25%</button><button type="button" data-level="0.5">0.5%</button><button type="button" data-level="3">3%</button><button type="button" data-level="10">10%</button></div>
+          <label for="balance">Lamp balance for tests</label>
+          <input id="balance" type="number" min="0" max="1" value="1" step="0.01" required>
+          <p class="hint" id="effective-level"></p>
+          <p class="hint">Percent of linear light output. This does not change playback brightness.</p>
+          <button type="button" class="primary" id="preview">Start selected test</button>
+          <div class="ab"><button type="button" id="saved">Saved</button><button type="button" id="draft">Draft</button></div>
+          <p id="compare-note" class="hint"></p>
+          <p class="hint">While testing, this lamp ignores video colors. Stop restores standby. An active sender resumes on its next frame. If the page disconnects, testing ends within 15 seconds.</p>
+        </aside>
+      </div>
+      <footer class="actions"><span id="draft-status">Draft · nothing saved</span><div><button type="button" id="cancel">Discard draft</button><button type="button" class="primary" id="save">Save calibration & finish</button></div></footer>
+    </fieldset>
+    </div><iframe title="Second lamp calibration" id="peer" hidden></iframe></div>
+    <details class="about"><summary>What the new calibration changes</summary><p>RGB16 arrives from the AnimeJaNai addon with gamma 2.2. The controller decodes it once, mixes and trims in linear light, and drives 12-bit PWM with fractional duty. The fractional part provides finer average brightness. No on-screen preview can predict your strip’s spectrum or the color of your wall.</p><p>Saving activates this new engine. Until then, existing saved calibration remains in use. Network, firmware update, and standby settings are kept.</p></details>
+  </main>
+<script>
+'use strict';
+(() => {
+  const endpoint = '/api/analog_calibration';
+  const el = id => document.getElementById(id);
+  const fields = [...document.querySelectorAll('[data-profile]')].map(input => input.id);
+  const switches = ['precision', 'compensate', 'matrixEnabled'];
+  const channels = ['Red', 'Green', 'Blue', 'Warm white', 'Cool white'];
+  const names = ['Playback color', 'RGB reference', 'White LED pair', ...channels,
+    'Shadow ramp', 'Alternating RGB / white', 'White share sweep', 'Scene fade'];
+  // Linear input, matching the addon's testColors before encode().
+  const references = {
+    Neutral:[1,1,1], Warm:[1,.22,.04], Cool:[.06,.2,1],
+    Red:[1,0,0], Green:[0,1,0], Blue:[0,0,1],
+    'Near neutral':[1,.91,.86], 'Skin · light':[.89,.49,.33], 'Skin · deep':[.26,.105,.067],
+    Candlelight:[1,.27,.025], Sunset:[1,.11,.018], Moonlight:[.22,.44,1],
+    'Dark red':[.02,.0005,0], 'Dark blue':[.0005,.002,.02], Black:[0,0,0]
+  };
+  let saved, enabled = false, active = false, dirty = false, busy = false;
+  let comparing = false, low = false, pattern = 3, color = 'Neutral', inFlight = null, debounce = 0;
+  const raw = () => pattern >= 3 && pattern <= 7;
+  const level = () => low ? Number(el('low').value) / 65535 :
+    Number(el('test-level').value) / 100 * Number(el('balance').value);
+  const identity = [1,0,0,0,1,0,0,0,1];
+  function numbers(id, labels, min, max, step) {
+    return labels.map(label => {
+      const wrapper = document.createElement('label'), input = document.createElement('input');
+      wrapper.textContent = label;
+      Object.assign(input, {type:'number', min, max, step, required:true});
+      wrapper.append(input);
+      el(id).append(wrapper);
+      return input;
+    });
+  }
+  const onsets = numbers('onsets', channels, 0, 655, 1);
+  const matrix = numbers('matrix', [...'RGB'].flatMap(out => [...'RGB'].map(i => i + ' → ' + out)), -2, 2, 'any');
+  for (let i = 10; i <= 40; ++i) el('fadeMs').add(new Option(i + ' ms', i));
+  for (const label of Object.keys(references)) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.dataset.color = label; b.textContent = label;
+    el('references').append(b);
+  }
+
+  function message(text, kind = '') { el('status').textContent = text; el('status').className = kind; }
+  function profile() {
+    const p = {};
+    for (const key of fields) p[key] = Number(el(key).value) / 100;
+    for (const key of switches) p[key] = el(key).checked;
+    p.fadeMs = Number(el('fadeMs').value);
+    p.onset = onsets.map(i => Number(i.value));
+    p.matrix = matrix.map(i => Number(i.value));
+    return p;
+  }
+  function loadProfile(p) {
+    for (const key of fields) el(key).value = p[key] * 100;
+    for (const key of switches) el(key).checked = p[key];
+    el('fadeMs').value = p.fadeMs;
+    onsets.forEach((i,n) => i.value = p.onset[n]);
+    matrix.forEach((i,n) => i.value = p.matrix[n]);
+  }
+  function updateStatus() {
+    const p = profile(), shown = comparing ? saved : p;
+    const changed = Object.keys(p).some(k => typeof p[k] === 'number' ?
+      Math.abs(p[k]-saved[k]) > 0.000001 : JSON.stringify(p[k]) !== JSON.stringify(saved[k]));
+    el('draft-status').textContent = changed ? 'Unsaved changes' : (enabled ? 'Saved profile loaded' : 'New draft · not yet activated');
+    el('legacy').disabled = !enabled;
+    el('profile-status').textContent = enabled ? 'Guided calibration is active. Changes stay in the draft until you save.' :
+      'Legacy corrections are active. Saving activates guided calibration and may brighten standby. Check it after saving.';
+    for (const k of [...fields, 'test-level']) el(k + '-value').textContent = Number(el(k).value) + '%';
+    el('fadeMs-value').textContent = p.fadeMs ? p.fadeMs + ' ms' : 'Off';
+    el('pwm-label').textContent = (active ? shown.precision : enabled && saved.precision) ? '9.8 kHz · 13-bit PWM' : '19.5 kHz · 12-bit PWM';
+    el('pattern-name').textContent = (pattern === 0 ? color : pattern === 11 ? 'Fade · ' + color : names[pattern]) +
+      (low ? ' · raw' : '');
+    el('dark-start').textContent = 'Start ' + (raw() ? channels[pattern-3].toLowerCase() : 'channel') + ' at zero';
+    el('low-value').textContent = el('low').value + ' / 65535';
+    el('recorded').textContent = raw() ? channels[pattern-3] + ' recorded in draft · ' + p.onset[pattern-3] : '';
+    for (const key of ['low','minus','plus','record','dark-stop']) el(key).disabled = !low;
+    for (const i of document.querySelectorAll('[data-level],#test-level,#balance')) i.disabled = low;
+    el('effective-level').textContent = low ? 'Raw level ' + el('low').value :
+      'Test peak ' + Number((100 * Math.min(level(),pattern === 8 ? .03 : 1)).toFixed(4)) + '%';
+    el('preview').textContent = active ? 'Test running' : 'Start selected test';
+    el('preview').disabled = active || busy;
+    el('stop').disabled = !active || busy;
+    el('saved').disabled = !enabled || raw();
+    el('draft').disabled = raw();
+    el('saved').setAttribute('aria-pressed', String(comparing));
+    el('draft').setAttribute('aria-pressed', String(!comparing && !raw()));
+    el('compare-note').textContent = raw() ? 'Raw channels bypass color correction.' : !enabled ?
+      'Save a guided profile to enable comparisons.' : comparing ? 'Showing saved values. Your draft is intact.' : 'Testing the draft. Saving always uses the draft.';
+    for (const b of document.querySelectorAll('[data-pattern]')) b.setAttribute('aria-pressed', String(Number(b.dataset.pattern) === pattern));
+    for (const b of document.querySelectorAll('[data-color]')) b.setAttribute('aria-pressed', String(pattern === 0 && b.dataset.color === color));
+  }
+  async function post(params) {
+    const response = await fetch(endpoint, {method:'POST', body:new URLSearchParams(params), keepalive:true, signal:AbortSignal.timeout(5000)});
+    if (!response.ok) throw new Error((await response.text()) || 'Device returned ' + response.status);
+    return response.json();
+  }
+  function previewParams() {
+    const playback = pattern === 0 || pattern === 11;
+    const scale = playback ? level() : 1;
+    const [r,g,b] = references[color].map(v => Math.round(65535 * (v * scale) ** (1 / 2.2)));
+    return {action:'preview', profile:JSON.stringify(comparing ? saved : profile()), pattern,
+      level:playback ? 1 : level(), r, g, b};
+  }
+  function valid() {
+    return !document.querySelector('#workspace input:invalid');
+  }
+  function revealInvalid() {
+    const input = document.querySelector('#workspace input:invalid');
+    if (!input) return;
+    const panel = input.closest('[data-panel]');
+    if (panel?.hidden) step(Number(panel.dataset.panel));
+    for (let e=input.parentElement; e; e=e.parentElement) if (e.tagName==='DETAILS') e.open=true;
+    input.scrollIntoView({block:'center'});
+    input.reportValidity();
+    message('Test paused. Correct the highlighted number before continuing.', 'error');
+  }
+  async function flushPreview() {
+    if (inFlight || !active || busy) return;
+    inFlight = (async () => {
+      while (active && dirty) {
+        dirty = false;
+        if (!valid()) {
+          active = false;
+          mirror(true);
+          revealInvalid();
+          await post({action:'stop'});
+          return;
+        }
+        await post(previewParams());
+        if (active) mirror();
+        if (active) message('Testing ' + el('pattern-name').textContent + (raw() ? '' : comparing ? ' · saved' : ' · draft'), 'live');
+      }
+    })();
+    try { await inFlight; }
+    catch (error) { active = false; mirror(true); message('Preview failed. ' + error.message + ' The test expires within 15 seconds.', 'error'); }
+    finally { inFlight = null; updateStatus(); }
+  }
+  function refresh() {
+    updateStatus();
+    if (!active) return;
+    dirty = true;
+    clearTimeout(debounce);
+    debounce = setTimeout(flushPreview, 75);
+  }
+  function edit() { comparing = false; refresh(); }
+  function selectPattern(value, start = false) {
+    pattern = value;
+    if (!raw()) low = false;
+    else { comparing = false; el('low').value = 0; }
+    if (start) active = true;
+    refresh();
+  }
+  function step(index) {
+    document.querySelectorAll('[data-panel]').forEach(panel => { panel.hidden = Number(panel.dataset.panel) !== index; });
+    document.querySelectorAll('[data-step]').forEach(button => {
+      if (Number(button.dataset.step) === index) button.setAttribute('aria-current', 'step');
+      else button.removeAttribute('aria-current');
+    });
+    selectPattern([3, 1, 2, 0][index]);
+  }
+  async function finish(action, fromParent = false) {
+    if (busy) return;
+    if (action === 'save' && !valid()) {
+      revealInvalid();
+      return;
+    }
+    if (!fromParent && parentOrigin) {
+      parent.postMessage({kind:'unpaired'}, parentOrigin);
+      parentOrigin = null;
+      accept.hidden = false;
+    }
+    clearTimeout(mirrorLease);
+    mirrorLease = null;
+    mirror(true);
+    busy = true; active = false; dirty = false; clearTimeout(debounce);
+    el('workspace').disabled = true;
+    const values = profile();
+    try {
+      if (inFlight) await inFlight.catch(() => {});
+      await post(action === 'save' ? {action, profile:JSON.stringify(values)} : {action:action === 'legacy' ? 'legacy' : 'stop'});
+      if (action === 'save') { saved = values; enabled = true; }
+      if (action === 'legacy') enabled = false;
+      if (action === 'cancel') loadProfile(saved);
+      comparing = false;
+      message(action === 'save' ? 'Calibration saved. Normal operation restored.' :
+        action === 'legacy' ? 'Legacy corrections active. Check standby brightness.' :
+        action === 'cancel' ? 'Draft discarded. Saved settings restored.' : 'Test stopped. Normal operation restored.');
+    } catch (error) { message(error.message + ' Your draft is still on this page.', 'error'); }
+    finally { busy = false; el('workspace').disabled = false; updateStatus(); }
+  }
+  document.querySelectorAll('[data-step]').forEach(b => b.onclick = () => step(Number(b.dataset.step)));
+  document.querySelectorAll('[data-next]').forEach(b => b.onclick = () => step(Number(b.dataset.next)));
+  document.querySelectorAll('[data-pattern]').forEach(b => b.onclick = () => selectPattern(Number(b.dataset.pattern), true));
+  document.querySelectorAll('[data-color]').forEach(b => b.onclick = () => { color = b.dataset.color; selectPattern(0,true); });
+  document.querySelectorAll('[data-level]').forEach(b => b.onclick = () => { el('test-level').value = b.dataset.level; refresh(); });
+  for (const i of document.querySelectorAll('#workspace input, #fadeMs')) {
+    i.oninput = (i.id === 'test-level' || i.id === 'balance' || i.id === 'low') ? refresh : edit;
+  }
+  el('preview').onclick = () => { active = true; refresh(); };
+  el('stop').onclick = () => finish('stop');
+  el('cancel').onclick = () => finish('cancel');
+  el('save').onclick = () => finish('save');
+  el('saved').onclick = () => { comparing = true; active = true; refresh(); };
+  el('draft').onclick = () => { comparing = false; active = true; refresh(); };
+  el('ramp').onclick = () => selectPattern(8,true);
+  el('dark-start').onclick = () => { low = true; el('low').value = 0; active = true; refresh(); };
+  el('minus').onclick = () => { el('low').stepDown(); refresh(); };
+  el('plus').onclick = () => { el('low').stepUp(); refresh(); };
+  el('record').onclick = () => { onsets[pattern-3].value = el('low').value; edit(); };
+  el('dark-stop').onclick = () => { low = false; refresh(); };
+  el('clear-levels').onclick = () => { onsets.forEach(i => i.value = 0); el('compensate').checked = false; edit(); };
+  el('identity').onclick = () => { matrix.forEach((i,n) => i.value = identity[n]); el('matrixEnabled').checked = false; edit(); };
+  const peer = el('peer'), accept = document.createElement('button');
+  let peerOrigin, parentOrigin, mirrorLease;
+  function mirror(stop = false) {
+    if (!peerOrigin || !el('sync-peer').checked) return;
+    if (raw()) stop = true; // First-visible measurements belong to one emitter.
+    peer.contentWindow.postMessage(stop ? {kind:'stop'} : {
+      kind:'test', pattern, color, level:Number(el('test-level').value)
+    }, peerOrigin);
+  }
+  if (window !== window.parent) {
+    el('pairing').hidden = true;
+    accept.type = 'button';
+    accept.textContent = 'Allow test sync from the first lamp';
+    accept.hidden = true;
+    el('pairing').after(accept);
+    addEventListener('message', event => {
+      if (event.source !== parent || !event.data || !event.origin.startsWith('http://')) return;
+      const m = event.data;
+      if (m.kind === 'pair' && saved) {
+        accept.hidden = false;
+        accept.textContent = 'Allow test sync from ' + event.origin;
+        accept.onclick = () => {
+          parentOrigin = event.origin;
+          accept.hidden = true;
+          parent.postMessage({kind:'paired'}, parentOrigin);
+        };
+        return;
+      }
+      if (event.origin !== parentOrigin || busy) return;
+      if (m.kind === 'stop') {
+        clearTimeout(mirrorLease);
+        mirrorLease = null;
+        if (active) finish('stop', true);
+        return;
+      }
+      if (m.kind !== 'test' || !Number.isInteger(m.pattern) || m.pattern<0 || m.pattern>11 || (m.pattern>=3 && m.pattern<=7) ||
+          !Object.hasOwn(references,m.color) || !Number.isFinite(m.level) || m.level<0 || m.level>100) return;
+      // A peer must not keep a test alive by itself if the first lamp disappears.
+      clearTimeout(mirrorLease);
+      mirrorLease = setTimeout(() => { mirrorLease = null; if (active) finish('stop'); }, 10000);
+      low = false;
+      const panel = m.pattern === 1 ? 1 : [2,9,10].includes(m.pattern) ? 2 : 3;
+      if (el('workspace').querySelector('[data-panel="' + panel + '"]').hidden) step(panel);
+      color = m.color;
+      el('test-level').value = m.level;
+      selectPattern(m.pattern,true);
+    });
+  } else {
+    function disconnect() {
+      mirror(true);
+      peerOrigin = null;
+      el('sync-peer').checked = false;
+      el('sync-peer').disabled = true;
+      peer.hidden = el('disconnect-peer').hidden = true;
+      peer.removeAttribute('src');
+      el('lamp-pair').classList.remove('paired');
+      el('peer-status').textContent = '';
+    }
+    el('disconnect-peer').onclick = disconnect;
+    el('connect-peer').onclick = () => {
+      const host = el('peer-address').value.trim().replace(/^http:\/\//i,'').replace(/\/$/,'');
+      if (!/^(?:[a-z0-9-]+(?:\.local)?|(?:\d{1,3}\.){3}\d{1,3})(?::\d{1,5})?$/i.test(host) || host.toLowerCase() === location.host) {
+        el('peer-status').textContent = 'Enter the other controller’s local name or IPv4 address.';
+        return;
+      }
+      let url;
+      try { url = new URL('http://' + host + '/analog-calibration.html'); }
+      catch { el('peer-status').textContent = 'Invalid address.'; return; }
+      if (url.origin === location.origin) return;
+      disconnect();
+      peerOrigin = url.origin;
+      peer.src = url.href;
+      peer.hidden = el('disconnect-peer').hidden = false;
+      el('lamp-pair').classList.add('paired');
+      el('peer-status').textContent = 'Allow test sync in the second lamp panel. If it needs a password, open that lamp separately to sign in first.';
+    };
+    window.addEventListener('message', event => {
+      if (event.origin !== peerOrigin || event.source !== peer.contentWindow) return;
+      if (event.data?.kind === 'lamp-ready') {
+        el('sync-peer').checked = false;
+        el('sync-peer').disabled = true;
+        peer.contentWindow.postMessage({kind:'pair'}, peerOrigin);
+      } else if (event.data?.kind === 'paired') {
+        el('sync-peer').disabled = false;
+        el('peer-status').textContent = 'Ready. Mirrored tests keep each lamp’s balance and profile. Raw first-visible measurements stay separate.';
+      } else if (event.data?.kind === 'unpaired') {
+        el('sync-peer').checked = false;
+        el('sync-peer').disabled = true;
+        el('peer-status').textContent = 'The second lamp ended sync. Allow test sync there again to resume mirroring.';
+      }
+    });
+    el('sync-peer').onchange = () => {
+      if (!el('sync-peer').checked) peer.contentWindow.postMessage({kind:'stop'}, peerOrigin);
+      else if (active && valid()) mirror();
+    };
+  }
+
+  el('export').onclick = () => {
+    if (!valid()) return revealInvalid();
+    const file = new Blob([JSON.stringify({version:2,profile:profile()},null,2)], {type:'application/json'});
+    const link = document.createElement('a');
+    link.download = 'Hyperk-' + el('device-name').textContent.split(' / ')[0] + '-profile.json';
+    link.href = URL.createObjectURL(file);
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  };
+  el('import').onchange = async event => {
+    const file = event.target.files[0];
+    if (!file) return;
+    event.target.value = '';
+    try {
+      if (file.size > 8192) throw Error();
+      const {version,profile:p} = JSON.parse(await file.text());
+      const range = (n,min,max) => Number.isFinite(n) && n>=min && n<=max;
+      if (version!==2 || !p || !fields.every(k=>range(p[k],0,1)) || !switches.every(k=>typeof p[k]==='boolean') ||
+          !Number.isInteger(p.fadeMs) || (p.fadeMs!==0 && !range(p.fadeMs,10,40)) ||
+          !Array.isArray(p.onset) || p.onset.length!==5 || !p.onset.every(n=>Number.isInteger(n)&&range(n,0,655)) ||
+          !Array.isArray(p.matrix) || p.matrix.length!==9 || !p.matrix.every(n=>range(n,-2,2))) throw Error();
+      if (active) await finish('stop');
+      loadProfile(p);
+      comparing = false;
+      updateStatus();
+      message('Imported draft. Review experimental settings before testing or saving.');
+    } catch { message('Invalid profile. Choose a guided profile exported by Hyperk.', 'error'); }
+  };
+  el('legacy').onclick = () => {
+    if (confirm('Use the saved legacy corrections for this lamp? Your guided values will be kept. Standby brightness may change.')) finish('legacy');
+  };
+  setInterval(() => { if (active && !busy && !mirrorLease) { dirty = true; flushPreview(); } }, 4000);
+  window.addEventListener('pagehide', () => {
+    if (active) { mirror(true); active = false; navigator.sendBeacon(endpoint, new URLSearchParams({action:'stop'})); }
+  });
+  (async () => {
+    try {
+      const response = await fetch(endpoint, {cache:'no-store',signal:AbortSignal.timeout(10000)});
+      if (!response.ok) throw new Error('Could not load calibration (' + response.status + ')');
+      const data = await response.json();
+      if (!data.supported) throw new Error('Select Analog RGBCCT in Device settings, save, then reopen this guide.');
+      el('device-name').textContent = data.deviceName + ' / AN-PENTA-PLUS';
+      saved = data.profile; enabled = data.enabled;
+      loadProfile(saved); updateStatus();
+      el('workspace').disabled = false;
+      if (parent !== window) parent.postMessage({kind:'lamp-ready'}, '*');
+      message('Ready. Start a test when you are beside this lamp.');
+    } catch (error) { message(error.message, 'error'); }
+  })();
+})();
+
+</script></body>
+</html>

@@ -10,7 +10,7 @@
 #pragma once
 
 #include "analog_pwm_bridge.h"
-#include "multi_esp32_led_strip_bridge.h"
+#include <led_bridge/multi_esp32_led_strip_bridge.h>
 
 template<bool DOUBLEBUFFER_SUPPORT>
 struct hybrid_esp32_bridge : public led_bridge
@@ -63,8 +63,7 @@ struct hybrid_esp32_bridge : public led_bridge
 
     void releaseDriverResources() override
     {
-        digital.releaseDriverResources();
-        analog.releaseDriverResources();
+        if (active) active->releaseDriverResources();
         active = nullptr;
     }
 

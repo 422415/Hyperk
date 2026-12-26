@@ -89,7 +89,7 @@ def embed_web_files():
                     raw_data = content.encode("utf-8")
 
                 # Compress data with Gzip
-                compressed = gzip.compress(raw_data)
+                compressed = gzip.compress(raw_data, mtime=0)
                 f.write(f"const uint8_t PAGE_{var_name}[] PROGMEM = {{ ")
                 f.write(", ".join([f"0x{b:02x}" for b in compressed]))
                 f.write(f" }};\n")

@@ -28,6 +28,14 @@ DEMO_CONFIG = {
     "g": 255,
     "b": 0,
     "standbyOff": False,
+    "analogCalibrationEnabled": False,
+    "addonBrightness": True,
+    "phaseSpread": False,
+    "senderLock": False,
+    "standbyFadeMs": 0,
+    "networkRollback": False,
+    "passwordSet": False,
+    "storage": "Offline demo. Changes last until you leave this page.",
     "effect": 0,
     "deviceName": "hyperk-demo",
     "extraMdnsTag": "wled",
@@ -48,7 +56,10 @@ DEMO_CONFIG = {
     "outputGreenToBlue": 0,
     "outputBlueToRed": 0,
     "outputBlueToGreen": 0,
+    "analogGamma": 2.2,
+    "analogDither": True,
     "cctNeutralThreshold": 24,
+    "cctNeutralFeather": 16,
     "cctWarmKelvin": 3000,
     "cctColdKelvin": 6500,
     "cctTargetKelvin": 6500,
@@ -60,7 +71,10 @@ MOCK_SCRIPT = r"""
 <script>
 (() => {
   const demoConfig = __DEMO_CONFIG__;
-  const nativeFetch = window.fetch ? window.fetch.bind(window) : null;
+  let demoUntil = 0, demoMode = 1, demoPeriod = 3000;
+  let profile = {red:1,green:1,blue:1,whiteLevel:1,warmFraction:0,whiteMix:0,warmTrim:1,coolTrim:1,
+    precision:false,fadeMs:0,compensate:false,matrixEnabled:false,onset:[0,0,0,0,0],matrix:[1,0,0,0,1,0,0,0,1]};
+  navigator.sendBeacon = () => true;
 
   function jsonResponse(data, status = 200) {
     return new Response(JSON.stringify(data), {
@@ -161,12 +175,14 @@ MOCK_SCRIPT = r"""
   async function handleSaveConfig(init) {
     const p = await paramsFromBody(init);
     p.forEach((value, key) => {
-      if (key in demoConfig) {
+      if (typeof demoConfig[key] === "boolean") demoConfig[key] = value === "1";
+      else if (Object.hasOwn(demoConfig, key)) {
         const numeric = Number(value);
         demoConfig[key] = Number.isFinite(numeric) && value.trim() !== "" ? numeric : value;
       }
     });
-    demoConfig.rgbToWhiteConversion = p.has("rgbToWhiteConversion");
+    if (p.get("adminPassword")) demoConfig.passwordSet = true;
+    if (p.get("removePassword")==="1") demoConfig.passwordSet = false;
     return jsonResponse({ status: "saved" });
   }
 
@@ -176,6 +192,29 @@ MOCK_SCRIPT = r"""
 
     if (isPath(path, "/api/get_current_config")) {
       return jsonResponse({ config: demoConfig });
+    }
+    if (isPath(path, "/api/analog_demo_stop")) {
+      demoUntil = 0;
+      return jsonResponse({});
+    }
+    if (isPath(path, "/api/analog_demo")) {
+      if (init.method === "POST") {
+        const p = await paramsFromBody(init);
+        demoMode = Number(p.get("mode"));
+        demoPeriod = Number(p.get("periodMs"));
+        demoUntil = Date.now() + 60000;
+      }
+      return jsonResponse({active:Date.now() < demoUntil, mode:demoMode, periodMs:demoPeriod});
+    }
+    if (isPath(path, "/api/analog_calibration")) {
+      const p = await paramsFromBody(init);
+      if (p.get("action") === "save") {
+        profile = JSON.parse(p.get("profile"));
+        demoConfig.analogCalibrationEnabled = true;
+      }
+      if (p.get("action") === "legacy") demoConfig.analogCalibrationEnabled = false;
+      return jsonResponse({deviceName:demoConfig.deviceName, supported:true,
+        enabled:demoConfig.analogCalibrationEnabled, profile});
     }
     if (isPath(path, "/api/test_corrected_color")) {
       return handleCorrectedPreview(init);
@@ -197,7 +236,7 @@ MOCK_SCRIPT = r"""
       ]);
     }
     if (isPath(path, "/api/stats")) {
-      return jsonResponse({ fps: 60, clients: 1, uptime: 12345 });
+      return jsonResponse({ VERSION: demoConfig.version, OTA: "Offline demo. No firmware was written.", OTA_PENDING: false });
     }
     if (isPath(path, "/ota")) {
       return textResponse("DEMO OTA OK");
@@ -210,16 +249,17 @@ MOCK_SCRIPT = r"""
         tag_name: demoConfig.version,
         prerelease: false,
         assets: [{
-          name: "OTA_Hyperk_0.0.4-quinled.analog_esp32-wled-esp32-ota-quinled-rgbw.bin",
+          name: "OTA_Hyperk_" + demoConfig.version + "_" + demoConfig.board + ".bin",
+          digest: "sha256:" + "a".repeat(64),
           browser_download_url: "https://example.invalid/demo.bin"
         }]
       }]);
     }
-    if (raw === "https://example.invalid/demo.bin") {
+    if (raw.startsWith("https://raw.githubusercontent.com/422415/Hyperk/")) {
       return textResponse("demo firmware");
     }
 
-    return nativeFetch ? nativeFetch(input, init) : textResponse("Not mocked", 404);
+    return textResponse("Not mocked", 404);
   };
 
   window.XMLHttpRequest = function DemoXMLHttpRequest() {
@@ -316,11 +356,25 @@ def main() -> None:
     )
     html = html.replace("</body>", f"{inline_scripts}\n{DEMO_HELPER_SCRIPT}\n</body>")
     html = html.replace("{{VERSION}}", version)
+    html = html.replace('href="/analog-calibration.html"', 'href="calibration-demo.html"')
+    html = re.sub(r'href="/(?:settings.html|stats.html)?"', 'href="settings-demo.html"', html)
     html = "\n".join(line.rstrip() for line in html.splitlines()) + "\n"
 
     DEMO.mkdir(exist_ok=True)
     (DEMO / "settings-demo.html").write_text(html, encoding="utf-8", newline="\n")
     print(f"Wrote {DEMO / 'settings-demo.html'}")
+
+    guide = (DATA / "analog-calibration.html").read_text(encoding="utf-8")
+    guide = re.sub(r'<link rel="stylesheet"[^>]*>', lambda _: style_tag(DATA / "css/analog-calibration.css"), guide)
+    guide = re.sub(r'<script src=[^>]*></script>', '', guide)
+    guide = guide.replace("</head>", MOCK_SCRIPT.replace("__DEMO_CONFIG__", json.dumps(demo_config)) + "</head>")
+    guide = guide.replace("</body>", script_tag(DATA / "analog-calibration.js") + "</body>")
+    guide = re.sub(r'href="/(?:settings.html)?"', 'href="settings-demo.html"', guide)
+    guide = guide.replace('<details id="pairing"', '<details hidden id="pairing"')
+    guide = guide.replace("<main>", "<main><p>Offline demo. No lamp is connected. Changes last until you leave this page.</p>")
+    guide = "\n".join(line.rstrip() for line in guide.splitlines()) + "\n"
+    (DEMO / "calibration-demo.html").write_text(guide, encoding="utf-8", newline="\n")
+    print(f"Wrote {DEMO / 'calibration-demo.html'}")
 
 
 if __name__ == "__main__":

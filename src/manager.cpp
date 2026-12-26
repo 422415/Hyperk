@@ -39,7 +39,15 @@ Stats stats;
 
 namespace
 {
-    volatile bool _pendingApplyConfig = false;
+    bool _pendingApplyConfig = false;
+    int demoCommand = -1;
+    uint16_t demoPeriod = 0;
+    struct {
+        bool active = false, pending = false, corrected = false;
+        uint32_t started = 0;
+        uint8_t r, g, b, w, ww, cw;
+        LedConfig::OutputCorrection output;
+    } test;
     volatile bool _pendingReboot = false;
     uint32_t _rebootTime = 0;
 }
@@ -48,6 +56,21 @@ void managerScheduleApplyConfig()
 {
     _pendingApplyConfig = true;
 }
+
+bool managerColorTestActive() { return test.active; }
+
+void managerTestColor(uint8_t r, uint8_t g, uint8_t b, uint8_t w, uint8_t ww, uint8_t cw,
+                      const LedConfig::OutputCorrection* output) {
+    test = {true, true, output != nullptr, millis(), r,g,b,w,ww,cw,
+            output ? *output : LedConfig::OutputCorrection{}};
+}
+
+void managerScheduleDemo(uint8_t mode, uint16_t periodMs) {
+    demoCommand = mode;
+    demoPeriod = periodMs;
+}
+
+bool managerRebootPending() { return _pendingReboot; }
 
 void managerScheduleReboot(uint32_t delay_ms)
 {
@@ -61,13 +84,33 @@ void managerScheduleReboot(uint32_t delay_ms)
 
 void managerLoop()
 {
+    if (demoCommand >= 0) {
+        if (demoCommand && !AnalogCalibration::active()) AnalogDemo::start(uint8_t(demoCommand), demoPeriod);
+        else AnalogDemo::stop();
+        demoCommand = -1;
+    }
+    if (AnalogCalibration::active() || AnalogDemo::active() || _pendingApplyConfig) test.active = false;
+    if (test.active && uint32_t(millis() - test.started) >= 15000U) {
+        test.active = false;
+        _pendingApplyConfig = true;
+    }
+    if (test.active && test.pending) {
+        test.pending = false;
+        Volatile::updateStreamTimeout(0);
+        if (test.corrected) Leds::testCorrectedColor(test.r,test.g,test.b,test.w,test.output,test.ww,test.cw);
+        else Leds::testRawColor(test.r,test.g,test.b,test.w,test.ww,test.cw);
+    }
+    if (_pendingApplyConfig && !_pendingReboot && !AnalogCalibration::active()) {
+        _pendingApplyConfig = false;
+        if (!AnalogCalibration::restoring()) Leds::applyLedConfig();
+    }
     AnalogCalibration::loop();
     if (!AnalogCalibration::active()) {
         Volatile::checkStreamTimeout();
         AnalogDemo::loop();
     }
 
-    if (AnalogDemo::active() || AnalogCalibration::active())
+    if (AnalogDemo::active() || AnalogCalibration::active() || test.active)
     {
         Leds::checkDelayedRender();
     }
@@ -85,12 +128,6 @@ void managerLoop()
         else {
             Mdns::endMDNS();
         }
-    }
-
-    if (_pendingApplyConfig && !_pendingReboot)
-    {
-        _pendingApplyConfig = false;
-        Leds::applyLedConfig();    
     }
 
     uint32_t currentTag = millis() / 1000;   

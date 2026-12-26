@@ -52,6 +52,8 @@
 #include "analog_calibration.h"
 #include "analog_profile.h"
 #include <cstdlib>
+#include <WebAuthentication.h>
+#include "volatile_state.h"
 
 namespace {
     constexpr auto mime_application_json = "application/json";
@@ -63,9 +65,22 @@ void setupStaticHandlers(AsyncWebServer& server);
 
 namespace {
     bool saveSettings(AsyncWebServerRequest* request, const AppConfig& cfg) {
+        if (otaBusy()) {
+            request->send(409, mime_text_plain, "Update or restart in progress. Try again after startup.");
+            return false;
+        }
         if (Config::saveConfig(cfg)) return true;
-        request->send(500, mime_text_plain, "Could not save settings to device storage. Previous settings kept.");
+        request->send(500, mime_text_plain, "Could not save settings. Check Storage on the Stats page. Back up old data before initializing unreadable storage with Factory Reset.");
         return false;
+    }
+
+    bool restartAfterSave(AsyncWebServerRequest* request, uint32_t delayMs) {
+        if (!otaConfirmRunning()) {
+            request->send(500, mime_text_plain, "Saved, but firmware confirmation failed. Restart cancelled. Check Stats.");
+            return false;
+        }
+        managerScheduleReboot(delayMs);
+        return true;
     }
 
     bool readCalibrationNumber(AsyncWebServerRequest* request, const char* name,
@@ -78,10 +93,25 @@ namespace {
     }
 }
 
+bool authorizeSettings(AsyncWebServerRequest* request, bool challenge) {
+    const auto& hash = Config::cfg.adminDigest;
+    if (!hash.length() || (request->authType() == AsyncAuthType::AUTH_DIGEST &&
+        request->authenticate("admin", hash.c_str(), "Hyperk", true))) {
+        // Ignore automatic captive portal probes, Wi-Fi scans and Stats polling.
+        if (isAPMode() && (request->method() == HTTP_POST || request->url() == "/api/get_current_config" ||
+                           request->url().endsWith(".html"))) noteSetupActivity();
+        return true;
+    }
+    if (challenge) request->requestAuthentication("Hyperk");
+    return false;
+}
+
 void setupWebServer(AsyncWebServer& server) {
     otaUpdateHandler(server);
 
     server.on("/api/analog_calibration", HTTP_GET, [](AsyncWebServerRequest* request) {
+        const std::lock_guard<std::mutex> lock(Config::stateMutex);
+        if (!authorizeSettings(request)) return;
         JsonDocument doc;
         doc["deviceName"] = Config::cfg.deviceName;
         doc["version"] = APP_VERSION;
@@ -95,6 +125,8 @@ void setupWebServer(AsyncWebServer& server) {
     });
 
     server.on("/api/analog_calibration", HTTP_POST, [](AsyncWebServerRequest* request) {
+        const std::lock_guard<std::mutex> lock(Config::stateMutex);
+        if (!authorizeSettings(request)) return;
         if (!request->hasParam("action", true)) {
             request->send(400, mime_text_plain, "Missing calibration action"); return;
         }
@@ -105,6 +137,15 @@ void setupWebServer(AsyncWebServer& server) {
         }
         if (Config::cfg.led.type != LedType::ANALOG_RGBCCT) {
             request->send(409, mime_text_plain, "Select Analog RGBCCT in LED Hardware first"); return;
+        }
+        if (action == "legacy") {
+            AppConfig cfg = Config::cfg;
+            cfg.led.analogCalibrationEnabled = false;
+            if (!saveSettings(request, cfg)) return;
+            AnalogCalibration::stop();
+            managerScheduleApplyConfig();
+            request->send(200, mime_application_json, "{}");
+            return;
         }
         if (action != "preview" && action != "save") {
             request->send(400, mime_text_plain, "Unknown calibration action"); return;
@@ -156,6 +197,8 @@ void setupWebServer(AsyncWebServer& server) {
 
     // Scan WiFi
     server.on("/api/wifi_scan", HTTP_GET, [](AsyncWebServerRequest *request) {
+        const std::lock_guard<std::mutex> lock(Config::stateMutex);
+        if (!authorizeSettings(request)) return;
         if (!isAPMode())
         {
             request->send(202, mime_application_json, "{\"status\":\"unsupported\"}");
@@ -202,6 +245,8 @@ void setupWebServer(AsyncWebServer& server) {
 
     // Save WiFi
     server.on("/save_wifi", HTTP_POST, [](AsyncWebServerRequest *request) {
+        const std::lock_guard<std::mutex> lock(Config::stateMutex);
+        if (!authorizeSettings(request)) return;
         if (request->hasParam("ssid", true) && request->hasParam("pass", true)) {
             if (!isAPMode())
             {
@@ -223,28 +268,27 @@ void setupWebServer(AsyncWebServer& server) {
             }
             cfg.wifi.password = request->getParam("pass", true)->value();
             if (!saveSettings(request, cfg)) return;
+            if (!restartAfterSave(request, 1000)) return;
             
             AsyncWebServerResponse *response = request->beginResponse(200, mime_text_html, 
                 "<html><head><meta name='viewport' content='width=device-width, initial-scale=1'></head>"
                 "<body style='background:#111;color:#fff;font-family:sans-serif;text-align:center;padding:10vh 15px;line-height:1.6;font-size:1.1rem;'>"
                 "<h2>WiFi Saved</h2>"
-                "<p>Switch your phone to your:</p><p style='font-weight:bold;'>" + cfg.wifi.ssid + "</p>"
-                "<p>network and use address:</p>"
-                "<p><a href='http://" + cfg.deviceName + ".local' style='color:#43a047;font-weight:bold;'>" + cfg.deviceName + ".local</a></p>"
-                "<p style='font-size:0.9rem; color:#888;'>Alternatively check router for new IP.</p>"
+                "<p>Reconnect to the saved Wi-Fi network. Open the controller’s local name or look up its address on the router.</p>"
                 "<p style='color:#666;margin-top:40px;font-size:0.85rem;'>"
                 "If connection fails, device will <b>switch back to WiFi AP</b> after about 35s.</p>"
                 "</body></html>");
 
             response->addHeader(F("Connection"), F("close"));
             request->send(response);
-            Log::debug("WiFi Config saved. Rebooting in 2s...");
-            managerScheduleReboot(1000);
+            Log::debug("WiFi Config saved. Rebooting in 1s...");
         }
     });
 
 
     server.on("/api/analog_demo", HTTP_GET, [](AsyncWebServerRequest *request) {
+        const std::lock_guard<std::mutex> lock(Config::stateMutex);
+        if (!authorizeSettings(request)) return;
         AsyncResponseStream *response = request->beginResponseStream(mime_application_json);
         JsonDocument doc;
         doc["supported"] = Config::cfg.led.type == LedType::ANALOG_RGBCCT;
@@ -256,6 +300,8 @@ void setupWebServer(AsyncWebServer& server) {
     });
 
     server.on("/api/analog_demo", HTTP_POST, [](AsyncWebServerRequest *request) {
+        const std::lock_guard<std::mutex> lock(Config::stateMutex);
+        if (!authorizeSettings(request)) return;
         if (AnalogCalibration::active()) {
             request->send(409, mime_text_plain, "Stop the calibration preview first"); return;
         }
@@ -266,27 +312,36 @@ void setupWebServer(AsyncWebServer& server) {
 
         const int mode = request->hasParam("mode", true) ? request->getParam("mode", true)->value().toInt() : 1;
         const int periodMs = request->hasParam("periodMs", true) ? request->getParam("periodMs", true)->value().toInt() : 3000;
-        AnalogDemo::start(static_cast<uint8_t>(constrain(mode, 1, 4)), static_cast<uint16_t>(constrain(periodMs, 500, 12000)));
+        managerScheduleDemo(static_cast<uint8_t>(constrain(mode, 1, 4)), static_cast<uint16_t>(constrain(periodMs, 500, 12000)));
         request->send(200, mime_application_json, "{\"status\":\"ok\"}");
     });
 
     server.on("/api/analog_demo_stop", HTTP_POST, [](AsyncWebServerRequest *request) {
-        AnalogDemo::stop();
+        const std::lock_guard<std::mutex> lock(Config::stateMutex);
+        if (!authorizeSettings(request)) return;
+        managerScheduleDemo(0, 0);
         request->send(200, mime_application_json, "{\"status\":\"ok\"}");
     });
     server.on("/api/factory_reset", HTTP_POST, [](AsyncWebServerRequest *request) {
+        const std::lock_guard<std::mutex> lock(Config::stateMutex);
+        if (!authorizeSettings(request)) return;
+        if (otaBusy()) {
+            request->send(409, mime_text_plain, "Update or restart in progress.");
+            return;
+        }
         if (!Storage::factoryReset()) {
             request->send(500, mime_application_json, "{\"status\":\"error\"}");
             return;
         }
 
+        if (!restartAfterSave(request, 1000)) return;
         request->send(200, mime_application_json, "{\"status\":\"reboot\"}");
-        Log::debug("Factory reset requested. Rebooting in 1s...");
-        managerScheduleReboot(1000);
     });
 
     // Save settings
     server.on("/save_config", HTTP_POST, [](AsyncWebServerRequest *request) {
+        const std::lock_guard<std::mutex> lock(Config::stateMutex);
+        if (!authorizeSettings(request)) return;
         if (AnalogCalibration::active()) {
             request->send(409, mime_text_plain, "Stop the calibration preview before changing settings"); return;
         }
@@ -300,7 +355,7 @@ void setupWebServer(AsyncWebServer& server) {
                 cfg.wifi.ssid = "";
                 cfg.wifi.password = "";
                 if (!saveSettings(request, cfg)) return;
-                managerScheduleReboot(1000);
+                if (!restartAfterSave(request, 1000)) return;
                 request->send(200, mime_application_json, "{\"status\":\"reboot\"}");
             } else {
                 request->send(403, mime_application_json, "{\"status\":\"error\"}");
@@ -309,8 +364,18 @@ void setupWebServer(AsyncWebServer& server) {
             return;
         }
 
+        auto flag = [&](const char* key, bool previous) {
+            if (!request->hasParam(key, true)) return previous;
+            const auto& value = request->getParam(key, true)->value();
+            return value == "on" || value == "1" || value == "true";
+        };
         if (request->hasParam("type", true)) {
-            uint8_t t = request->getParam("type", true)->value().toInt();
+            const String raw = request->getParam("type", true)->value();
+            if (raw.length() != 1 || raw[0] < '0' || raw[0] > '3') {
+                request->send(400, mime_text_plain, "Invalid LED type");
+                return;
+            }
+            uint8_t t = raw[0] - '0';
             if (t != (uint8_t)cfg.led.type)
             {
                 if (Leds::restartRequired()){
@@ -351,9 +416,10 @@ void setupWebServer(AsyncWebServer& server) {
                 cfg.led.numLeds = static_cast<uint16_t>(n);
             }
         }
-        if (request->hasParam("relay-gpio", true)) {
-            int8_t relGpio = static_cast<int8_t>(request->getParam("relay-gpio", true)->value().toInt());
-            bool inv = (request->hasParam("relay-inverted", true));
+        if (request->hasParam("relay-gpio", true) || request->hasParam("relay-inverted", true)) {
+            int8_t relGpio = request->hasParam("relay-gpio", true)
+                ? static_cast<int8_t>(request->getParam("relay-gpio", true)->value().toInt()) : cfg.led.relay.gpio;
+            bool inv = flag("relay-inverted", cfg.led.relay.inverted);
             if ( relGpio != cfg.led.relay.gpio || inv != cfg.led.relay.inverted)
             {
                 needsRestart = true;
@@ -368,7 +434,33 @@ void setupWebServer(AsyncWebServer& server) {
         if (request->hasParam("r", true)) cfg.led.r = constrain(request->getParam("r", true)->value().toInt(), 0, 255);
         if (request->hasParam("g", true)) cfg.led.g = constrain(request->getParam("g", true)->value().toInt(), 0, 255);
         if (request->hasParam("b", true)) cfg.led.b = constrain(request->getParam("b", true)->value().toInt(), 0, 255);
-        cfg.led.standbyOff = request->hasParam("standbyOff", true);
+        cfg.led.standbyOff = flag("standbyOff", cfg.led.standbyOff);
+        cfg.led.senderLock = flag("senderLock", cfg.led.senderLock);
+        cfg.led.phaseSpread = flag("phaseSpread", cfg.led.phaseSpread);
+        cfg.networkRollback = flag("networkRollback", cfg.networkRollback);
+        if (request->hasParam("standbyFadeMs", true)) {
+            float ms;
+            if (!readCalibrationNumber(request, "standbyFadeMs", ms, 5000) || std::floor(ms) != ms) {
+                request->send(400, mime_text_plain, "Standby fade must be 0 to 5000 ms");
+                return;
+            }
+            cfg.led.standbyFadeMs = uint16_t(ms);
+        }
+        if (flag("removePassword", false)) cfg.adminDigest = "";
+        if (request->hasParam("adminPassword", true)) {
+            const auto& secret = request->getParam("adminPassword", true)->value();
+            if (secret.length()) {
+                if (secret.length() < 12 || secret.length() > 96) {
+                    request->send(400, mime_text_plain, "Choose a password of 12 to 96 bytes");
+                    return;
+                }
+                cfg.adminDigest = generateDigestHash("admin", secret.c_str(), "Hyperk");
+                if (cfg.adminDigest.length() != 32) {
+                    request->send(500, mime_text_plain, "Could not store password");
+                    return;
+                }
+            }
+        }
         if (request->hasParam("addonBrightness", true))
             cfg.led.addonBrightness = request->getParam("addonBrightness", true)->value() == "1";
         if (request->hasParam("effect", true)) cfg.led.effect = request->getParam("effect", true)->value().toInt();
@@ -395,9 +487,9 @@ void setupWebServer(AsyncWebServer& server) {
         if (request->hasParam("cctWarmKelvin", true)) cfg.led.output.cctWarmKelvin = constrain(request->getParam("cctWarmKelvin", true)->value().toInt(), 1000, 10000);
         if (request->hasParam("cctColdKelvin", true)) cfg.led.output.cctColdKelvin = constrain(request->getParam("cctColdKelvin", true)->value().toInt(), 1000, 10000);
         if (request->hasParam("cctTargetKelvin", true)) cfg.led.output.cctTargetKelvin = constrain(request->getParam("cctTargetKelvin", true)->value().toInt(), 1000, 10000);
-        cfg.led.output.rgbToWhite = request->hasParam("rgbToWhiteConversion", true);
+        cfg.led.output.rgbToWhite = flag("rgbToWhiteConversion", cfg.led.output.rgbToWhite);
         if (request->hasParam("analogGamma", true)) cfg.led.output.analogGamma = constrain(request->getParam("analogGamma", true)->value().toFloat(), 1.0f, 3.0f);
-        cfg.led.output.analogDither = request->hasParam("analogDither", true);
+        cfg.led.output.analogDither = flag("analogDither", cfg.led.output.analogDither);
 
         const bool standaloneApMode = isAPMode();
 
@@ -405,6 +497,10 @@ void setupWebServer(AsyncWebServer& server) {
             auto rawValue = request->getParam("deviceName", true)->value();
             rawValue.trim();
             const auto safeVal = Mdns::sanitizeMdnsService(rawValue);
+            if (cfg.deviceName.length() && !safeVal.length()) {
+                request->send(400, mime_text_plain, "Choose a device name containing a letter or number.");
+                return;
+            }
             const bool valChanged = (!cfg.deviceName.equalsIgnoreCase(safeVal)) || (rawValue != cfg.deviceName);
             if (!standaloneApMode){
                 needsRestart = needsRestart || valChanged;
@@ -427,7 +523,7 @@ void setupWebServer(AsyncWebServer& server) {
             }
         }
 
-        const bool ethernetEnabled = cfg.led.type == LedType::ANALOG_RGBCCT && request->hasParam("ethernetEnabled", true);
+        const bool ethernetEnabled = cfg.led.type == LedType::ANALOG_RGBCCT && flag("ethernetEnabled", cfg.wifi.ethernet);
         if (ethernetEnabled != cfg.wifi.ethernet) {
             cfg.wifi.ethernet = ethernetEnabled;
             needsRestart = true;
@@ -436,9 +532,9 @@ void setupWebServer(AsyncWebServer& server) {
         if (!saveSettings(request, cfg)) return;
 
         if (needsRestart) {
+            if (!restartAfterSave(request, 2000)) return;
             request->send(200, mime_application_json, "{\"status\":\"reboot\"}");
             Log::debug("Configuration saved. Rebooting in 2s...");
-            managerScheduleReboot(2000);
         }
         else {
             managerScheduleApplyConfig();
@@ -448,6 +544,8 @@ void setupWebServer(AsyncWebServer& server) {
 
     // Raw RGBW channel test
     server.on("/api/test_color", HTTP_POST, [](AsyncWebServerRequest *request) {
+        const std::lock_guard<std::mutex> lock(Config::stateMutex);
+        if (!authorizeSettings(request)) return;
         if (AnalogDemo::active()) {
             request->send(409, mime_text_plain, "Stop the demo first"); return;
         }
@@ -478,12 +576,14 @@ void setupWebServer(AsyncWebServer& server) {
             return;
         }
 
-        Leds::testRawColor(r, g, b, w, ww, cw);
+        managerTestColor(r, g, b, w, ww, cw);
         request->send(200, mime_application_json, "{\"status\":\"ok\"}");
     });
 
     // Corrected RGBW test using current unsaved tuning values
     server.on("/api/test_corrected_color", HTTP_POST, [](AsyncWebServerRequest *request) {
+        const std::lock_guard<std::mutex> lock(Config::stateMutex);
+        if (!authorizeSettings(request)) return;
         if (AnalogDemo::active()) {
             request->send(409, mime_text_plain, "Stop the demo first"); return;
         }
@@ -543,12 +643,14 @@ void setupWebServer(AsyncWebServer& server) {
             return;
         }
 
-        Leds::testCorrectedColor(r, g, b, w, output, ww, cw);
+        managerTestColor(r, g, b, w, ww, cw, &output);
         request->send(200, mime_application_json, "{\"status\":\"ok\"}");
     });
 
     // Current config
-    server.on("/api/get_current_config", HTTP_GET, [](AsyncWebServerRequest *request) {        
+    server.on("/api/get_current_config", HTTP_GET, [](AsyncWebServerRequest *request) {
+        const std::lock_guard<std::mutex> lock(Config::stateMutex);
+        if (!authorizeSettings(request)) return;
         AsyncResponseStream *response = request->beginResponseStream(mime_application_json);                
         const AppConfig& cfg = Config::cfg;
         JsonDocument doc;         
@@ -570,6 +672,12 @@ void setupWebServer(AsyncWebServer& server) {
 
         led["numLeds"]  = cfg.led.numLeds;
         led["addonBrightness"] = cfg.led.addonBrightness;
+        led["senderLock"] = cfg.led.senderLock;
+        led["standbyFadeMs"] = cfg.led.standbyFadeMs;
+        led["phaseSpread"] = cfg.led.phaseSpread;
+        led["networkRollback"] = cfg.networkRollback;
+        led["passwordSet"] = cfg.adminDigest.length() != 0;
+        led["storage"] = Storage::status();
         led["calGain"]  = cfg.led.calibration.gain;
         led["calRed"]   = cfg.led.calibration.red;
         led["calGreen"] = cfg.led.calibration.green;
@@ -618,6 +726,8 @@ void setupWebServer(AsyncWebServer& server) {
 
     // Internal stats API
     server.on("/api/stats", HTTP_GET, [](AsyncWebServerRequest *request) {
+        const std::lock_guard<std::mutex> lock(Config::stateMutex);
+        if (!authorizeSettings(request)) return;
         AsyncResponseStream *response = request->beginResponseStream(mime_application_json);
         const AppConfig& cfg = Config::cfg;
         JsonDocument doc;
@@ -639,6 +749,14 @@ void setupWebServer(AsyncWebServer& server) {
         doc["ARCH"]   = getDeviceArch();
         doc["FPS"]    = stats.lastIntervalRenderedFrames;
         doc["SKIPPED"]    = stats.lastIntervalSkippedFrames;
+        doc["STORAGE"] = Storage::status();
+        doc["OTA"] = otaStatus();
+        doc["OTA_PENDING"] = otaPending();
+        doc["RECONNECTS"] = stats.reconnects;
+        doc["SENDER"] = Volatile::state.live ? IPAddress(Volatile::state.senderIp).toString() : "Idle";
+        #if defined(ARDUINO_ARCH_ESP32)
+        doc["RESET"] = int(esp_reset_reason());
+        #endif
 
         serializeJson(doc, *response);
         request->send(response);
@@ -700,6 +818,10 @@ void setupStaticHandlers(AsyncWebServer& server)
 
         auto handler = [i](AsyncWebServerRequest *request)
         {
+            if (request->url().endsWith(".html")) {
+                const std::lock_guard<std::mutex> lock(Config::stateMutex);
+                if (!authorizeSettings(request)) return;
+            }
             WebResource res;
             #if defined(ESP8266)
                 memcpy_P(&res, &webResources[i], sizeof(WebResource));

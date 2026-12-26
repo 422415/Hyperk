@@ -40,6 +40,11 @@
         <tr><td>Architecture</td><td id="stat-arch">Loading...</td></tr>
         <tr><td>LED output</td><td id="stat-fps">Loading...</td></tr>
         <tr><td>Skipped frames</td><td id="stat-skipped">Loading...</td></tr>
+        <tr><td>Stream source</td><td id="stat-sender"></td></tr>
+        <tr><td>Wi-Fi retries</td><td id="stat-reconnects"></td></tr>
+        <tr><td>ESP32 reset reason code</td><td id="stat-reset"></td></tr>
+        <tr><td>Storage at startup</td><td id="stat-storage"></td></tr>
+        <tr><td>Firmware verification</td><td id="stat-ota"></td></tr>
       </tbody>
     </table>
 
@@ -64,6 +69,8 @@
               document.getElementById('stat-arch').innerText = data.ARCH;
               document.getElementById('stat-fps').innerText = data.FPS + " FPS";
               document.getElementById('stat-skipped').innerText = data.SKIPPED;
+              for (const key of ['sender','reconnects','reset','storage','ota'])
+                  document.getElementById('stat-' + key).textContent = data[key.toUpperCase()] ?? 'Unavailable';
               document.getElementById('refresh-msg').innerText = "Data updates automatically every 5 seconds.";
           })
           .catch(error => {

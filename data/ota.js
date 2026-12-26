@@ -1,6 +1,7 @@
 // ota.js
 let otaFirmwareUrl = "";
 let otaSelectedFirmware = "";
+let otaDigest = "";
 let localV = "";
 let remoteV = "";
 let updateCase = null;
@@ -41,6 +42,41 @@ function firmwareNameMatchesBoard(fileName, boardName) {
 
 function buildFirmwareDownloadUrl(version, fileName) {
     return `${firmwareDownloadBaseUrl}/${encodeURIComponent(version)}/${encodeURIComponent(fileName)}`;
+}
+
+function uploadPrompt(message, expected) {
+    if (expected && compareVersions(cfgDeviceVersion, expected) <= 0) return message;
+    return message + ' Export this lamp’s guided profile first. Earlier firmware can discard saved calibration, especially when using legacy corrections.';
+}
+
+async function verifyRestart(expected, status, lostResponse = false) {
+    // Keep this page alive even if the old firmware comes back after a failed boot.
+    status.innerText = lostResponse ? 'Upload response lost. Checking the running version…' :
+        'Upload accepted. Waiting for the controller to restart…';
+    document.getElementById('ota_progress').style.display = 'none';
+    document.getElementById('reload-after-ota').hidden = false;
+    settingsForm.querySelectorAll('input, select, button').forEach(el => { el.disabled = true; });
+    document.getElementById('reload-after-ota').disabled = false;
+    let running;
+    for (const delay of [3000, 5000, 8000, 12000, 15000, 15000, 15000, 15000]) {
+        await new Promise(resolve => setTimeout(resolve, delay));
+        let stats;
+        try {
+            const res = await fetch('/api/stats', {cache:'no-store',signal:AbortSignal.timeout(4000)});
+            if (!res.ok) continue;
+            stats = await res.json();
+        } catch { continue; } // Controller may still be booting or connecting to Wi-Fi.
+        if (!stats?.VERSION) continue;
+        running = stats.VERSION;
+        if (expected && expected !== running) {
+            status.innerText = `Expected ${expected}, but ${running} is running. The update may have failed or rolled back.`;
+            return;
+        }
+        status.innerText = `Running ${running}. ${stats.OTA || 'Check Stats for startup details.'}`;
+        if (!stats.OTA_PENDING) return;
+    }
+    status.innerText = running ? `Running ${running}. Startup verification is still pending. Check Stats.` :
+        'Could not confirm the installed version. Reconnect to the lamp and check Stats before retrying.';
 }
 
 // The QuinLED revision belongs to the base version. Only a trailing
@@ -114,6 +150,7 @@ async function checkFirmwareUpdates() {
         return;
     } else {
         otaSelectedFirmware = asset.name;
+        otaDigest = (asset.digest || '').replace(/^sha256:/i, '');
         console.log(`ℹ️ Using firmware: ${otaSelectedFirmware}`);
     }          
 
@@ -154,7 +191,7 @@ async function checkFirmwareUpdates() {
 async function startOtaUpdate() {
     if (!otaFirmwareUrl || !localV || !remoteV || updateCase === null) return;
 
-    const confirmed = await customConfirm(`Are you sure to ${(updateCase === 1) ? "downgrade" : "upgrade"} Hyperk ${localV} to: ${remoteV}?`);
+    const confirmed = await customConfirm(uploadPrompt(`Install Hyperk ${remoteV} over ${localV}?`, remoteV));
     if (!confirmed) return;
 
     isUpdating = true;
@@ -174,6 +211,7 @@ async function startOtaUpdate() {
     statusText.innerText = "Downloading firmware...";
 
     try {
+        if (!/^[a-f0-9]{64}$/i.test(otaDigest)) throw new Error("No release digest available. Use a verified manual upload.");
         const res = await fetch(otaFirmwareUrl);
         if (!res.ok) throw new Error(`Download error: ${res.status} ${res.statusText}`);
         const blob = await res.blob();
@@ -188,6 +226,7 @@ async function startOtaUpdate() {
         xhr.open("POST", "/ota", true);
         xhr.setRequestHeader("hyperk-ota-firmware-size", blob.size);
         xhr.setRequestHeader("hyperk-ota-firmware-name", otaSelectedFirmware);
+        xhr.setRequestHeader("hyperk-ota-sha256", otaDigest);
 
         xhr.upload.onprogress = (e) => {
             if (e.lengthComputable) {
@@ -200,22 +239,22 @@ async function startOtaUpdate() {
         xhr.onload = () => {
             isUpdating = false;
             if (xhr.status === 200) {
-                statusText.innerText = "✅ Update successful! Rebooting...";
-                showToast(true);
+                return verifyRestart(remoteV, statusText);
             } else {
                 statusText.innerText = `❌ Flash failed: ${xhr.responseText || xhr.statusText}`;
                 progress.style.display = 'none';                
             }
             checkBtn.disabled = false;
-             if (saveConfigBtn) saveConfigBtn.disabled = false;
+             if (saveConfigBtn) saveConfigBtn.disabled = !configLoaded;
         };
 
         xhr.onerror = () => {
             isUpdating = false;
+            if (progress.value === 100) return verifyRestart(remoteV, statusText, true);
             statusText.innerText = "❌ Network error during upload. Device might have rebooted unexpectedly.";
             progress.style.display = 'none';
             checkBtn.disabled = false;
-            if (saveConfigBtn) saveConfigBtn.disabled = false;
+            if (saveConfigBtn) saveConfigBtn.disabled = !configLoaded;
         };
 
         xhr.send(formData);
@@ -225,7 +264,7 @@ async function startOtaUpdate() {
         statusText.innerText = `❌ Error: ${err.message}`;
         progress.style.display = 'none';
         checkBtn.disabled = false;
-        if (saveConfigBtn) saveConfigBtn.disabled = false;
+        if (saveConfigBtn) saveConfigBtn.disabled = !configLoaded;
     }    
 };
 
@@ -267,7 +306,15 @@ async function startManualOtaUpload() {
         return;
     }
 
-    const confirmed = await customConfirm(`Upload and flash ${fileName}?`);
+    const digest = document.getElementById('ota-digest').value.trim();
+    if (digest && !/^[a-f0-9]{64}$/i.test(digest)) {
+        statusText.innerText = "Enter a 64-character SHA-256 value or clear the optional field.";
+        return;
+    }
+    const suffix = '_' + cfgBoardArchitecture + '.bin';
+    const expected = lowerFileName.endsWith(suffix.toLowerCase()) ?
+        otaFirmwareName.slice('OTA_Hyperk_'.length, -suffix.length) : '';
+    const confirmed = await customConfirm(uploadPrompt(`Upload and flash ${fileName}?`, expected));
     if (!confirmed) return;
 
     isUpdating = true;
@@ -287,6 +334,7 @@ async function startManualOtaUpload() {
     xhr.open("POST", "/ota", true);
     xhr.setRequestHeader("hyperk-ota-firmware-size", file.size);
     xhr.setRequestHeader("hyperk-ota-firmware-name", otaFirmwareName);
+    if (digest) xhr.setRequestHeader("hyperk-ota-sha256", digest);
 
     xhr.upload.onprogress = (e) => {
         if (e.lengthComputable) {
@@ -299,24 +347,24 @@ async function startManualOtaUpload() {
     xhr.onload = () => {
         isUpdating = false;
         if (xhr.status === 200) {
-            statusText.innerText = "Update successful! Rebooting...";
-            showToast(true);
+            return verifyRestart(expected, statusText);
         } else {
             statusText.innerText = `Flash failed: ${xhr.responseText || xhr.statusText}`;
             progress.style.display = 'none';
         }
         if (checkBtn) checkBtn.disabled = false;
         if (uploadBtn) uploadBtn.disabled = false;
-        if (saveConfigBtn) saveConfigBtn.disabled = false;
+        if (saveConfigBtn) saveConfigBtn.disabled = !configLoaded;
     };
 
     xhr.onerror = () => {
         isUpdating = false;
+        if (progress.value === 100) return verifyRestart(expected, statusText, true);
         statusText.innerText = "Network error during upload. Device might have rebooted unexpectedly.";
         progress.style.display = 'none';
         if (checkBtn) checkBtn.disabled = false;
         if (uploadBtn) uploadBtn.disabled = false;
-        if (saveConfigBtn) saveConfigBtn.disabled = false;
+        if (saveConfigBtn) saveConfigBtn.disabled = !configLoaded;
     };
 
     xhr.send(formData);

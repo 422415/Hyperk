@@ -17,8 +17,9 @@ bool rebooted = false;
 void rebootDevice() { rebooted = true; }
 
 uint32_t duty(unsigned channel) { return LEDC.channel_group[0].channel[channel].duty.duty; }
-void send(void (*handler)(WiFiUDP&), std::vector<uint8_t> packet) {
+void send(void (*handler)(WiFiUDP&), std::vector<uint8_t> packet, uint32_t address = 1) {
     WiFiUDP udp{packet};
+    udp.address = address;
     handler(udp);
     assert(!udp.parsePacket());
 }
@@ -33,6 +34,9 @@ void checkPlayback(bool off) {
     send(handleDDP, blue16);
     assert(duty(2) == 16380 && Volatile::state.live && Volatile::state.relayEnabled);
     const auto writes = relayWrites;
+    managerScheduleApplyConfig();
+    managerLoop();
+    assert(Volatile::state.live && duty(2) == 16380 && relayWrites == writes);
     nowMs += 250;
     Volatile::updateBrightness(255);
     managerLoop();
@@ -92,6 +96,9 @@ void checkAddon() {
     Leds::applyLedConfig();
     managerLoop();
     assert(selectedTimer.duty_resolution == 13 && selectedTimer.freq_hz == 9765);
+    assert(Volatile::state.live && duty(2) == 32764);
+    nowMs += 6500;
+    managerLoop();
     nowMs = UINT32_MAX - 4;
     send(handleDDP, blue16);
     auto red = blue16;
@@ -126,6 +133,120 @@ void checkAddon() {
     AnalogCalibration::stop();
     managerLoop();
     assert(selectedTimer.duty_resolution == 13 && !Volatile::state.relayEnabled);
+    Leds::testAnalogLinear({1,2,3,4,5}, true);
+    assert(duty(0)==2 && duty(1)==4 && duty(4)==10);
+}
+
+void checkReviewFixes() {
+    auto& led = settings.led;
+    led.analog = {};
+    led.standbyOff = true;
+    led.senderLock = true;
+    led.standbyFadeMs = 600;
+    led.numLeds = 2;
+    led.phaseSpread = true;
+    Leds::applyLedConfig();
+    managerLoop();
+    const int pins[] = {2,4,12,32,33};
+    for (int i=0;i<5;++i) {
+        assert(selectedChannels[i].gpio_num == pins[i]);
+        assert(selectedChannels[i].hpoint == 4096*i/5);
+    }
+    auto bad = blue16;
+    bad[9] = 7;
+    send(handleDDP,bad);
+    assert(!Volatile::state.live);
+    auto partial = blue16;
+    partial[0] = 0x40;
+    send(handleDDP,partial);
+    auto finish = blue16;
+    finish[7] = 6;
+    send(handleDDP,finish,2);
+    assert(!Volatile::state.live);
+    send(handleDDP,finish);
+    assert(duty(2) == 65520 && Volatile::state.live);
+    partial[1] = 15;
+    finish[1] = 1;
+    send(handleDDP,partial);
+    Volatile::updateBrightness(0);
+    managerLoop();
+    assert(!duty(2) && Volatile::state.live);
+    send(handleDDP,finish);
+    assert(!duty(2));
+    Volatile::updateBrightness(255);
+    send(handleDDP,partial);
+    finish[1] = 3;
+    send(handleDDP,finish);
+    assert(!duty(2)); // missed sequence
+    finish[1] = 1;
+    send(handleDDP,finish);
+    assert(duty(2)==65520); // 15 -> 1
+    partial[1] = 6;
+    finish[1] = 7;
+    send(handleDDP,partial);
+    Volatile::updateBrightness(0);
+    send(handleDDP,finish); // UDP runs before the manager
+    assert(!duty(2));
+    Volatile::updateBrightness(255);
+    send(handleDDP,partial);
+    send(handleDDP,finish);
+    assert(duty(2)==65520);
+    const uint32_t before = nowUs;
+    Volatile::updatePowerOn(true);
+    Volatile::updateBrightness(127);
+    send(handleDDP,blue16);
+    assert(Volatile::state.live && duty(2)==32760 && nowUs-before>=pendingMicros);
+    send(handleDDP,blue16,2);
+    assert(Volatile::state.senderIp==1);
+    const std::vector<uint8_t> stop{'H','K','-','S','T','O','P','-','v','1'};
+    send(handleDDP,stop,2);
+    assert(Volatile::state.live);
+    send(handleDDP,stop);
+    managerLoop();
+    assert(!Volatile::state.live && Volatile::state.relayEnabled);
+    nowMs+=300;
+    managerLoop();
+    assert(duty(2)==16380);
+    pendingMicros=100000;
+    nowMs+=300;
+    managerLoop();
+    assert(duty(2)==16380 && Volatile::state.fadingToStandby);
+    pendingMicros=103;
+    ++nowMs;
+    managerLoop();
+    assert(!duty(2) && !Volatile::state.relayEnabled);
+    send(handleDDP,blue16,2);
+    assert(Volatile::state.senderIp==2 && duty(2)==65520);
+    pendingMicros=100000;
+    Volatile::updateBrightness(0);
+    const uint32_t stalled=nowUs;
+    send(handleDDP,blue16,2);
+    assert(nowUs-stalled < 2600 && duty(2)==65520);
+    pendingMicros=103;
+    ++nowMs;
+    Leds::checkDelayedRender(); // retry without another packet
+    assert(!duty(2));
+    managerScheduleDemo(2, 2000);
+    managerLoop();
+    nowMs+=1000;
+    managerLoop();
+    assert(duty(2)==1966);
+    nowMs+=59000;
+    managerLoop();
+    assert(!AnalogDemo::active() && !duty(2));
+    managerTestColor(255,0,0,0,0,0);
+    managerLoop();
+    assert(duty(0)==65520);
+    nowMs+=15000;
+    managerLoop();
+    assert(!managerColorTestActive() && !duty(0));
+    led.analogCalibrationEnabled=false;
+    led.output.analogDither=false;
+    led.phaseSpread=false;
+    Leds::applyLedConfig();
+    managerLoop();
+    send(handleDDP,blue16);
+    assert(selectedChannels[2].duty==4095 && !selectedChannels[2].hpoint);
 }
 
 int main() {
@@ -181,6 +302,7 @@ int main() {
     managerLoop();
     assert(duty(0) == 16380 && !Volatile::state.live);
     checkAddon();
+    checkReviewFixes();
     nowMs = UINT32_MAX - 499;
     managerScheduleReboot(500);
     managerLoop();

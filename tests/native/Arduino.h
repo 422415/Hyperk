@@ -11,6 +11,8 @@ using std::max;
 constexpr int OUTPUT = 1, HIGH = 1, LOW = 0;
 inline uint32_t nowMs = 0;
 inline uint32_t millis() { return nowMs; }
+inline uint32_t nowUs = 0;
+inline uint32_t micros() { return ++nowUs; }
 inline int relayWrites = 0;
 inline void digitalWrite(int, int) { ++relayWrites; }
 inline void pinMode(int, int) {}

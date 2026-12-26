@@ -13,7 +13,8 @@ struct WiFiUDP {
         cursor += n;
         return n;
     }
-    int remoteIP() { return 0; }
+    uint32_t address = 1;
+    uint32_t remoteIP() { return address; }
     int remotePort() { return 0; }
     void beginPacket(int, int) {}
     void write(uint8_t*, size_t) {}

@@ -3,6 +3,7 @@
 #include <Arduino.h>
 #include <ArduinoJson.h>
 #include <vector>
+#include <mutex>
 #include "logger.h"
 #include "analog_color.h"
 
@@ -183,6 +184,9 @@ struct LedConfig {
     uint8_t  r = 196, g = 32, b = 8;
     bool     standbyOff = false;
     bool     addonBrightness = true;
+    bool     senderLock = false;
+    bool     phaseSpread = false;
+    uint16_t standbyFadeMs = 0;
     OutputCorrection output;
     AnalogColor::Profile analog;
     // Explicit opt-in: an OTA update alone must not reinterpret an old profile.
@@ -210,9 +214,14 @@ struct AppConfig {
     LedConfig  led;
     String     deviceName = "hyperk";
     String     extraMdnsTag = "wled";
+    String     adminDigest;
+    bool       networkRollback = false;
 };
 
 namespace Config {
+    // The ESPAsyncWebServer callbacks run on a separate task. Serialize their
+    // short state changes with the render loop, including config replacement.
+    inline std::mutex stateMutex;
     extern const AppConfig& cfg;
 
     bool loadConfig();

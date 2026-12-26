@@ -13,7 +13,15 @@ struct ledc_channel_config_t {
 };
 inline ledc_timer_config_t selectedTimer{};
 inline int ledc_timer_config(ledc_timer_config_t* timer) { selectedTimer = *timer; return ESP_OK; }
-inline int ledc_channel_config(ledc_channel_config_t*) { return ESP_OK; }
+inline ledc_channel_config_t selectedChannels[5]{};
+inline int ledc_channel_config(ledc_channel_config_t* c) {
+    selectedChannels[c->channel] = *c;
+    return ESP_OK;
+}
 inline void ledc_stop(int, int, int) {}
-inline void ledc_set_duty(int, int, int) {}
-inline void ledc_update_duty(int, int) {}
+inline int ledc_set_duty(int, int channel, int duty) { selectedChannels[channel].duty = duty; return ESP_OK; }
+inline void ledc_set_duty_with_hpoint(int, int channel, int duty, int phase) {
+    selectedChannels[channel].duty = duty;
+    selectedChannels[channel].hpoint = phase;
+}
+inline int ledc_update_duty(int, int) { return ESP_OK; }

@@ -52,6 +52,7 @@
 #include "leds.h"
 #include "manager.h"
 #include "wled_ota_compat.h"
+#include "ota.h"
 
 namespace {
     DNSServer dnsServer;
@@ -60,6 +61,7 @@ namespace {
     constexpr uint32_t WIFI_CONNECT_TIMEOUT_MS = 35000;
 
     bool inAPMode = false;
+    uint32_t apIdleSince = 0;
     bool hasEthernet = false; 
 
     #if defined(ARDUINO_ARCH_ESP32) && defined(WEBSERVER_USE_ETHERNET)
@@ -83,8 +85,17 @@ namespace {
 
 void startAP() {
     inAPMode = true;
+    apIdleSince = millis();
     WiFi.mode(WIFI_AP);
-    WiFi.softAP(APP_NAME "-Setup");    
+    #if defined(ARDUINO_ARCH_ESP32)
+    uint8_t mac[6] = {};
+    WiFi.softAPmacAddress(mac);
+    char name[33];
+    snprintf(name, sizeof(name), APP_NAME "-Setup-%02X%02X%02X", mac[3], mac[4], mac[5]);
+    WiFi.softAP(name);
+    #else
+    WiFi.softAP(APP_NAME "-Setup");
+    #endif
     delay(200);     
     IPAddress IP = WiFi.softAPIP();    
     dnsServer.setErrorReplyCode(DNSReplyCode::NoError);
@@ -94,6 +105,10 @@ void startAP() {
 
 bool isAPMode() {
     return inAPMode;
+}
+
+void noteSetupActivity() {
+    if (inAPMode) apIdleSince = millis();
 }
 
 void setup() {
@@ -107,10 +122,11 @@ void setup() {
     if (!Storage::begin() || !Config::loadConfig()) {
         Serial.println("Could not load settings. Using defaults in memory.");
     }
+    otaCheckBoot(Storage::settingsUnreadable());
     const AppConfig& cfg = Config::cfg;
 
     Leds::applyLedConfig();
-
+    managerLoop(); // Paint standby before potentially slow network setup.
 
     #ifdef WEBSERVER_USE_ETHERNET
         const bool shouldUseEthernet = cfg.wifi.ethernet && cfg.led.type == LedType::ANALOG_RGBCCT;
@@ -157,8 +173,8 @@ void setup() {
         if (cfg.wifi.ssid.length() > 0)
         {
             WiFi.begin(cfg.wifi.ssid.c_str(), cfg.wifi.password.c_str());
-            uint32_t timeout = millis() + WIFI_CONNECT_TIMEOUT_MS;
-            while (WiFi.status() != WL_CONNECTED && millis() < timeout)
+            const uint32_t start = millis();
+            while (WiFi.status() != WL_CONNECTED && uint32_t(millis() - start) < WIFI_CONNECT_TIMEOUT_MS)
             {
                 delay(400);
             }
@@ -190,15 +206,34 @@ void setup() {
 
 void loop()
 {
-    handleDDP(udpDDP);
-    handleRealTime(udpRealTime);
-    handleRAW(udpRAW);    
-    managerLoop();
+    {
+        const std::lock_guard<std::mutex> lock(Config::stateMutex);
+        handleDDP(udpDDP);
+        handleRealTime(udpRealTime);
+        handleRAW(udpRAW);
+        managerLoop();
+        const auto& cfg = Config::cfg;
+        otaCheckLoop(inAPMode && cfg.networkRollback && (cfg.wifi.ssid.length() || cfg.wifi.ethernet));
+    }
 
     // external libraries
     if (inAPMode)
     {
         dnsServer.processNextRequest();
+        #if defined(ARDUINO_ARCH_ESP32)
+        const std::lock_guard<std::mutex> lock(Config::stateMutex);
+        // An HTTP request can advance apIdleSince while this task waits.
+        const uint32_t now = millis();
+        const auto& cfg = Config::cfg;
+        // A phone may auto-join and remain connected without opening Settings.
+        if ((!cfg.wifi.ssid.length() && !cfg.wifi.ethernet) || otaBusy()) {
+            apIdleSince = now;
+        } else if (uint32_t(now - apIdleSince) >= 180000U) {
+            apIdleSince = now;
+            if (cfg.networkRollback) otaRollback();
+            managerScheduleReboot(0);
+        }
+        #endif
     }
     #if defined(ARDUINO_ARCH_ESP32)
     // The ESP32's automatic reconnect only retries some disconnect reasons.
@@ -209,7 +244,11 @@ void loop()
         const uint32_t now = millis();
         if (now - lastCheck >= 10000U) {
             lastCheck = now;
-            if (!WiFi.STA.connected()) WiFi.reconnect();
+            if (!WiFi.STA.connected()) {
+                const std::lock_guard<std::mutex> lock(Config::stateMutex);
+                ++stats.reconnects;
+                WiFi.reconnect();
+            }
         }
     }
     #endif

@@ -33,11 +33,13 @@
 #include "volatile_state.h"
 #include "analog_calibration.h"
 #include "analog_demo.h"
+#include "manager.h"
+#include <cstring>
 
 namespace {
     struct DDPHeader {
         uint8_t  flags;
-        uint8_t  reserved;
+        uint8_t  sequence;
         uint8_t  type;
         uint8_t  channel;
         uint32_t offset;
@@ -45,6 +47,11 @@ namespace {
     } __attribute__((packed));
 
     constexpr auto MTU_SIZE = 1500;
+    bool rejectSender(WiFiUDP& udp) {
+        return AnalogCalibration::active() || AnalogDemo::active() || managerColorTestActive() ||
+            (Config::cfg.led.senderLock && Volatile::state.live &&
+             Volatile::state.senderIp != uint32_t(udp.remoteIP()));
+    }
 }
 
 void clearBufferUDP(WiFiUDP &udp, int howMuch) {
@@ -55,7 +62,7 @@ void clearBufferUDP(WiFiUDP &udp, int howMuch) {
 
 void handleDDP(WiFiUDP& udp) {
     int packetSize = udp.parsePacket();
-    if (AnalogCalibration::active() || AnalogDemo::active() ||
+    if (rejectSender(udp) ||
         packetSize < static_cast<int>(sizeof(DDPHeader)) || packetSize > MTU_SIZE)
     {
         clearBufferUDP(udp, packetSize);
@@ -68,6 +75,12 @@ void handleDDP(WiFiUDP& udp) {
 
     uint8_t buffer[packetSize];
     if (udp.read(buffer, packetSize) != packetSize) return;
+    // Private stop datagram, outside the DDP version space. Only the current
+    // stream's source can end it. The addon checks support before sending.
+    if (packetSize == 10 && !memcmp(buffer, "HK-STOP-v1", 10)) {
+        if (Volatile::state.senderIp == uint32_t(udp.remoteIP())) Volatile::finishStream();
+        return;
+    }
     DDPHeader* hdr = reinterpret_cast<DDPHeader*>(&(buffer[0]));
     auto rgb = &(buffer[0]) + sizeof(DDPHeader);
 
@@ -95,7 +108,7 @@ void handleDDP(WiFiUDP& udp) {
     uint16_t dataLen       = __builtin_bswap16(hdr->len);
     int expectedSize = sizeof(DDPHeader) + dataLen + ((hdr->flags & 0x10) ? 4 : 0);
 
-    if (packetSize < expectedSize || !dataLen)
+    if (packetSize < expectedSize || !dataLen || (hdr->flags & 0x04))
         return;
     const auto endBuffer = buffer + expectedSize;
 
@@ -116,11 +129,33 @@ void handleDDP(WiFiUDP& udp) {
     // The addon has already applied brightness and lamp balance. Claim the
     // multiplier once, before decoding the first frame, leaving live POSTs alone.
     const auto& led = Config::cfg.led;
-    if (!Volatile::state.live && led.addonBrightness && led.type == LedType::ANALOG_RGBCCT &&
-        hdr->type == 0x0c && (hdr->flags & 0x01) && offset == 0 && Volatile::state.brightness != 0)
+    // Before the first push there is no live sender yet. Do not let another
+    // source complete a locked frame or reuse a stale partial frame.
+    if (led.senderLock && led.type == LedType::ANALOG_RGBCCT) {
+        static uint32_t source = 0, nextOffset = 0, began = 0;
+        static uint8_t type = 0, sequence = 0;
+        // DDP increments per packet (15 wraps to 1). Theater Lighting uses
+        // one number per frame. Zero disables sequence checking.
+        const uint8_t current = hdr->sequence & 0x0f;
+        const bool sequenceGap = sequence && current && current != sequence && current != sequence % 15 + 1;
+        if (!offset) {
+            source = udp.remoteIP();
+            began = millis();
+            type = hdr->type;
+        } else if (source != uint32_t(udp.remoteIP()) || channelOffset != nextOffset ||
+                   type != hdr->type || sequenceGap ||
+                   uint32_t(millis() - began) >= Volatile::defaultStreamTimeout) {
+            return;
+        }
+        sequence = current;
+        nextOffset = (hdr->flags & 0x01) ? 0 : channelOffset + dataLen;
+    }
+    const bool startup = !Volatile::state.live && led.addonBrightness &&
+        led.type == LedType::ANALOG_RGBCCT && hdr->type == 0x0c && Volatile::state.brightness != 0;
+    if (startup && (hdr->flags & 0x01))
         Volatile::updateBrightness(255);
 
-    const bool brightnessControl = Leds::prepareBrightness();
+    const bool brightnessControl = !startup && Leds::prepareBrightness();
     auto setPixel = brightnessControl ? Leds::setLed<true> : Leds::setLed<false>;
     auto setPixelW = brightnessControl ? Leds::setLedW<true> : Leds::setLedW<false>;
     auto setPixel16 = brightnessControl ? Leds::setLed16<true> : Leds::setLed16<false>;
@@ -152,14 +187,14 @@ void handleDDP(WiFiUDP& udp) {
     }
 
     if (hdr->flags & 0x01) {
-        Volatile::updateStreamTimeout();
+        Volatile::updateStreamTimeout(Volatile::defaultStreamTimeout, udp.remoteIP());
         Leds::renderLed(true);
     }
 }
 
 void handleRealTime(WiFiUDP& udp) {    
     int packetSize = udp.parsePacket();
-    if (AnalogCalibration::active() || AnalogDemo::active() || packetSize < 5 || packetSize >= MTU_SIZE)
+    if (rejectSender(udp) || packetSize < 5 || packetSize >= MTU_SIZE)
     {
         clearBufferUDP(udp, packetSize);
         return;
@@ -214,14 +249,14 @@ void handleRealTime(WiFiUDP& udp) {
     else
         return;
 
-    Volatile::updateStreamTimeout();
+    Volatile::updateStreamTimeout(Volatile::defaultStreamTimeout, udp.remoteIP());
     Leds::renderLed(true);
 }
 
 void handleRAW(WiFiUDP& udp)
 {
     int packetSize = udp.parsePacket();
-    if (AnalogCalibration::active() || AnalogDemo::active() || packetSize < 3 || packetSize >= MTU_SIZE)
+    if (rejectSender(udp) || packetSize < 3 || packetSize >= MTU_SIZE)
     {
         clearBufferUDP(udp, packetSize);
         return;
@@ -245,6 +280,6 @@ void handleRAW(WiFiUDP& udp)
         setPixel(i++, rgb[0], rgb[1], rgb[2]);
     }
 
-    Volatile::updateStreamTimeout();
+    Volatile::updateStreamTimeout(Volatile::defaultStreamTimeout, udp.remoteIP());
     Leds::renderLed(true);
 }

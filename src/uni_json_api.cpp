@@ -19,7 +19,7 @@
     R"raw("seg":[{"id":0,"fx":0,"pal":0,"sel":true,"cct":0,"o1":false,"o2":false,"o3":false,"si":0,"m12":0,"bri":255,"start":0,"stop":######,"on":#####,"col":[[####,####,####],[0,0,0],[0,0,0]]}],)raw" \
     R"raw("nl":{"on":false,"dur":60,"mode":1,"tbri":0},)raw" \
     R"raw("udpn":{"send":false,"recv":false}},)raw" \
-    R"raw("info":{)raw" \
+    R"raw("info":{"addonBrightness":#####,"streamStop":true,)raw" \
     R"raw("ver":"0.15.3","vid":2508020,"cn":")raw" APP_NAME "_" APP_VERSION R"raw(","name":"###############","mac":"############","arch":"###########","uptime":############,"live":#####,"h16":#####,"freeheap":########,)raw" \
     R"raw("leds":{"count":######,"maxseg":1,"lc":1,"seglc":[1],"cct":0,"wv":0,"maxpwr":0,"rgbw":#####},)raw" \
     R"raw("wifi":{"rssi":######,"signal":####,"channel":###},)raw" \
@@ -61,9 +61,10 @@ static constexpr int P_CH    = getTokenPos("\"channel\":");
 static constexpr int P_RGBW  = getTokenPos("\"rgbw\":");
 static constexpr int P_LIVE  = getTokenPos("\"live\":");
 static constexpr int P_H16   = getTokenPos("\"h16\":");
+static constexpr int P_ADDON = getTokenPos("\"addonBrightness\":");
 static constexpr int P_FREEH = getTokenPos("\"freeheap\":");
 
-void fWrite(char* b, int p, int l, int32_t vv) {    
+void fWrite(char* b, int p, int l, int32_t vv) {
     auto bufferEnd = b + p + l;
     auto [lastChar, ec] = std::to_chars(b + p, bufferEnd, vv);
     memset(lastChar, ' ', bufferEnd - lastChar);
@@ -89,28 +90,32 @@ void bWrite(char* jsonTemplate, int fieldIndex, bool value) {
 void uniConfigJsonResponse(AsyncWebServerRequest *request);
 
 void setupUniApiJsonHandler(AsyncWebServer &server) {
-    server.on("/presets.json", HTTP_GET, [](AsyncWebServerRequest *request){  
-        
+    server.on("/presets.json", HTTP_GET, [](AsyncWebServerRequest *request){
+
         Log::debug("-------- /presets.json ---------");
-        Log::debug("{\"0\":{\"n\":\"Default\"}}");        
+        Log::debug("{\"0\":{\"n\":\"Default\"}}");
 
         request->send(200, "application/json", "{\"0\":{\"n\":\"Default\"}}");
     });
 
     server.on("/json/state", HTTP_POST | HTTP_PUT, [](AsyncWebServerRequest *request) {},NULL,
         [](AsyncWebServerRequest *request, uint8_t *data, size_t len, size_t index, size_t total) {
-            
+
             Log::debug("-------- /json/state ---------");
             Log::debug("--- Body starts ---");
             Log::raw("Inbound JSON: ", reinterpret_cast<char*>(data), len);
-            Log::debug("--- Body ends ---");            
+            Log::debug("--- Body ends ---");
 
             JsonDocument doc;
-            deserializeJson(doc, data, len);
+            if (index != 0 || total != len || deserializeJson(doc, data, len)) {
+                request->send(400, "text/plain", "Expected a complete JSON state command");
+                return;
+            }
+            const std::lock_guard<std::mutex> lock(Config::stateMutex);
 
             if (doc["bri"].is<int>())
             {
-                Volatile::updateBrightness(doc["bri"]);
+                Volatile::updateBrightness(constrain(doc["bri"].as<int>(), 0, 255));
                 Log::debug("[UNIAPI] BRI: ", Volatile::state.brightness);
             }
             else
@@ -120,21 +125,9 @@ void setupUniApiJsonHandler(AsyncWebServer &server) {
 
             if (doc["seg"].is<JsonArray>())
             {
-                if (JsonArray sg = doc["seg"]; sg.size() > 0 && sg[0].is<JsonObject>()) 
+                if (JsonArray sg = doc["seg"]; sg.size() > 0 && sg[0].is<JsonObject>())
                 {
                     JsonObject seg = sg[0];
-                
-                    if (seg["on"].is<bool>())
-                    {           
-                        Volatile::updatePowerOn(seg["on"]);
-
-                        seg["id"] = 0;
-                        seg["bri"] = 255;
-                        seg["start"] = 0;
-                        seg["stop"] = Leds::getLedsNumber();
-                        
-                        Log::debug("[UNIAPI] SEG ON: ", Volatile::state.on);
-                    }
 
                     if (seg["col"].is<JsonArray>())
                     {
@@ -145,11 +138,23 @@ void setupUniApiJsonHandler(AsyncWebServer &server) {
                             }
                         }
                     }
+
+                    if (seg["on"].is<bool>())
+                    {
+                        Volatile::updatePowerOn(seg["on"]);
+
+                        seg["id"] = 0;
+                        seg["bri"] = 255;
+                        seg["start"] = 0;
+                        seg["stop"] = std::max<int>(1, Config::cfg.led.numLeds);
+
+                        Log::debug("[UNIAPI] SEG ON: ", Volatile::state.on || Volatile::state.live);
+                    }
                 }
             }
 
             if (doc["on"].is<bool>())
-            {           
+            {
                 Volatile::updatePowerOn(doc["on"]);
 
                 JsonArray segArray = doc["seg"].is<JsonArray>() ? doc["seg"].as<JsonArray>() : doc["seg"].to<JsonArray>();
@@ -157,7 +162,7 @@ void setupUniApiJsonHandler(AsyncWebServer &server) {
                 seg["id"] = 0;
                 seg["bri"] = 255;
                 seg["start"] = 0;
-                seg["stop"] = Leds::getLedsNumber();
+                seg["stop"] = std::max<int>(1, Config::cfg.led.numLeds);
                 seg["on"] = doc["on"];
 
                 Log::debug("[UNIAPI] ON: ", Volatile::state.on);
@@ -168,13 +173,13 @@ void setupUniApiJsonHandler(AsyncWebServer &server) {
             udpn["send"] = false;
             udpn["recv"] = false;
             JsonObject nl = doc["nl"].to<JsonObject>();
-            nl["on"] = false;            
+            nl["on"] = false;
             doc["lor"] = 0;
 
             String response;
             serializeJson(doc, response);
             request->send(200, "application/json", response);
-            
+
             Log::debug("Outbound response JSON: ", response.c_str());
     });
 
@@ -186,6 +191,7 @@ void setupUniApiJsonHandler(AsyncWebServer &server) {
 
 void uniConfigJsonResponse(AsyncWebServerRequest *request)
 {
+    const std::lock_guard<std::mutex> lock(Config::stateMutex);
     const AppConfig& cfg = Config::cfg;
     char b[sizeof(JSON_TPL)];
     memcpy_P(b, JSON_TPL, sizeof(JSON_TPL));
@@ -196,7 +202,8 @@ void uniConfigJsonResponse(AsyncWebServerRequest *request)
     bWrite(b, P_SEGON, on);
 
     // Brightness/LED count
-    int ledsCount = Leds::getLedsNumber();
+    const int ledsCount = std::max<int>(1, cfg.led.numLeds);
+    bWrite(b, P_ADDON, cfg.led.type == LedType::ANALOG_RGBCCT && cfg.led.addonBrightness);
     fWrite(b, P_BRI, 4, Volatile::state.brightness);
     fWrite(b, P_STOP, 6, ledsCount);
     fWrite(b, P_CNT, 6, ledsCount);
@@ -219,7 +226,7 @@ void uniConfigJsonResponse(AsyncWebServerRequest *request)
     sWrite(b, P_NAME, 15, cfg.deviceName.c_str());
 
     // MAC
-    sWrite(b, P_MAC, 12, Mdns::getDeviceShortMacAddress().c_str());    
+    sWrite(b, P_MAC, 12, Mdns::getDeviceShortMacAddress().c_str());
 
     // Architecture
     sWrite(b, P_ARCH, 11, getDeviceArch().c_str());
@@ -240,7 +247,7 @@ void uniConfigJsonResponse(AsyncWebServerRequest *request)
 
     // RSSI
     fWrite(b, P_RSSI, 6, rssiVal);
-    
+
     Log::raw("Outbound JSON: ", b, sizeof(b));
 
     request->send(200, "application/json", b);

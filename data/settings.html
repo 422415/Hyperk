@@ -27,6 +27,8 @@
 
   <main class="container">
     <h1>Settings</h1>
+    <p id="config-status" role="status">Loading controller settings…</p>
+    <button id="retry-config" type="button" hidden>Retry loading settings</button>
     <article id="analog-calibration-link" style="display:none">
       <h3>Calibrate your An-Penta-Plus</h3>
       <p>Check the channels, balance RGB, and match the white LEDs with live tests on the actual lamp.</p>
@@ -99,13 +101,20 @@
             <input type="number" name="numLeds" min="1" max="2000" value="16" required>
           </label>
           <div id="analogAverageControls" class="analog-average-controls" style="display: none;">
+            <label><input type="checkbox" name="senderLock"> Accept playback only from the first sender until standby</label>
+            <label>Fade to standby in milliseconds
+              <input type="number" name="standbyFadeMs" min="0" max="5000" step="1" value="0" required>
+            </label>
+            <small>Guided calibration only. Zero switches instantly. Try 600 for a gentle fade. The stream ends after 6.5 seconds of silence or an optional stop signal from the addon.</small>
+            <label><input type="checkbox" name="phaseSpread"> Stagger PWM channel starts</label>
+            <small>Experimental. Leave off unless you have measured supply ripple. Recheck the darkest levels if enabled.</small>
             <label>16-bit RGB playback brightness
               <select name="addonBrightness">
                 <option value="1">AnimeJaNai controls playback</option>
                 <option value="0">Start at the controller brightness</option>
               </select>
             </label>
-            <small>AnimeJaNai applies its own brightness and lamp balance from the first DDP frame. Standby brightness is saved separately.</small>
+            <small>This choice takes effect when the next stream starts. AnimeJaNai applies brightness and lamp balance. Choose controller brightness for an extra multiplier. Use Theater Lighting 0.2.4 or later to keep live adjustments. To mute until playback stops, set live brightness to zero. Off and static colors can be replaced by the next frame.</small>
             <label>
               <input type="checkbox" id="disableAnalogAveraging" role="switch">
               Disable firmware averaging
@@ -279,7 +288,7 @@
             </section>
             <div class="tuning-actions">
               <button type="button" id="reset-output-tuning" class="secondary outline">Reset</button>
-              <button type="button" id="save-output-tuning">Save</button>
+              <button type="button" id="save-output-tuning" disabled>Save</button>
             </div>
             <h5>Preview physical channels</h5>
             <div class="test-grid">
@@ -315,34 +324,11 @@
         </div>
       </details>
 
-      <details id="analogDemoSection" style="display: none;">
-        <summary role="button" class="outline secondary">Analog PWM Demo</summary>
-        <div>
-          <p class="tuning-note">Runs directly on the controller and temporarily overrides HyperHDR output. Use Stop demo to return to normal standby or live capture.</p>
-          <div class="analog-demo-grid">
-            <label>Demo pattern
-              <select id="analog_demo_mode">
-                <option value="1">Cold white breathing ramp</option>
-                <option value="2">Low-end cold white crawl</option>
-                <option value="3">RGB smooth crossfade</option>
-                <option value="4">Cold white step comparison</option>
-              </select>
-            </label>
-            <label>Cycle time (ms)
-              <input type="number" id="analog_demo_period" min="500" max="12000" step="100" value="3000">
-            </label>
-          </div>
-          <div class="analog-demo-actions">
-            <button type="button" onclick="startAnalogDemo()">Start demo</button>
-            <button type="button" class="secondary outline" onclick="stopAnalogDemo()">Stop demo</button>
-          </div>
-          <div id="analog_demo_status" class="analog-demo-status" style="display: none;"></div>
-        </div>
-      </details>
+
       <details>
         <summary role="button" class="outline secondary">No-Data / Standby Light</summary>
         <div>
-          <p class="tuning-note">Shown when no HyperHDR or DDP data has arrived for about 6.5 seconds. Saving applies this fallback immediately.</p>
+          <p class="tuning-note">During playback, saving leaves live brightness alone. This fallback applies when the stream ends or after about 6.5 seconds without data. While idle, changes apply immediately.</p>
           <label>
             <input type="checkbox" name="standbyOff" role="switch" id="standby-off-toggle">
             Keep lights off when no data is received
@@ -370,7 +356,7 @@
         <summary role="button" class="outline secondary">Network</summary>
         <div>
           <label>Device Name (MDNS)
-            <input type="text" name="deviceName" maxlength="15">
+            <input type="text" name="deviceName" maxlength="15" pattern=".*[a-zA-Z0-9].*" title="Use a name containing a letter or number.">
           </label>
         </div>        
         <div>
@@ -399,6 +385,7 @@
             <small style="display: block; color: var(--pico-muted-color); margin-bottom: 0.25rem;">Current Firmware</small>
             <strong style="font-size: 1.25rem;" id="firmware_version_info">—</strong>
           </div>
+          <p>Before downgrading, export this lamp’s profile in <a href="/analog-calibration.html">guided calibration</a>. Older firmware can discard inactive profiles and shorten interpolation to 20 ms.</p>
 
           <div style="margin-bottom: 1.5rem;">
             <label for="ota_channel" style="margin-bottom: 0.5rem; display: block;">Update Channel</label>
@@ -417,6 +404,7 @@
           
           <div id="ota_status_area" style="display: none; margin-top: 1.5rem; padding: 1.5rem 1rem; background: var(--card-sectionning-background-color); border: 1px solid #eab308; border-radius: var(--border-radius); text-align: center;">
             <p id="ota_status_text" style="margin-bottom: 1rem; font-size: 1.1rem; font-weight: bold;">Checking...</p>
+            <button type="button" id="reload-after-ota" hidden onclick="location.reload()">Reload settings</button>
             <progress id="ota_progress" value="0" max="100" style="display: none;"></progress>
             
             <button type="button" id="install_update_btn" style="display: none; margin-top: 0.5rem; background-color: #eab308; border-color: #eab308; color: #111; font-weight: bold; width: 100%;" onclick="startOtaUpdate()">
@@ -425,6 +413,9 @@
           </div>
 
           <div style="margin-top: 1.5rem; padding-top: 1.5rem; border-top: 1px solid var(--pico-form-element-border-color);">
+            <label>Expected SHA-256 for a manual upload (optional)
+              <input type="text" id="ota-digest" autocomplete="off" spellcheck="false" placeholder="64 hexadecimal characters">
+            </label>
             <label for="manual_ota_file" style="margin-bottom: 0.5rem; display: block;">Manual firmware upload</label>
             <div style="display: flex; gap: 0.5rem; align-items: stretch;">
               <input type="file" id="manual_ota_file" accept=".bin" style="margin-bottom: 0; flex: 1;">
@@ -458,8 +449,43 @@
         </div>
       </details>
 
-      <button type="submit">Save Settings</button>
+      <details>
+        <summary role="button" class="outline secondary">Controller access and recovery</summary>
+        <p id="access-state"></p>
+        <label>New admin password
+          <input type="password" name="adminPassword" autocomplete="new-password" minlength="12" maxlength="96" placeholder="Leave blank to keep current access">
+        </label>
+        <small>Use a unique password on a trusted network. Login uses the name admin. Local HTTP is unencrypted. Lighting commands remain available to the addon. Losing this password can require a USB reset.</small>
+        <label><input type="checkbox" name="removePassword"> Remove the saved password</label>
+        <label><input type="checkbox" name="networkRollback"> Try the previous OTA image after a failed network startup</label>
+        <small>Experimental. Requires rollback support in the bootloader. A network outage can also cause rollback. Leave off until tested.</small>
+      </details>
+      <button type="submit" disabled>Save Settings</button>
     </form>
+      <details id="analogDemoSection" style="display: none;">
+        <summary role="button" class="outline secondary">Analog PWM Demo</summary>
+        <div>
+          <p class="tuning-note">These tests pause video for up to one minute. The shadow ramp uses the guided profile when enabled. Other demos test raw channels.</p>
+          <div class="analog-demo-grid">
+            <label>Demo pattern
+              <select id="analog_demo_mode">
+                <option value="1">Cold white breathing ramp</option>
+                <option value="2">16-bit neutral shadow ramp</option>
+                <option value="3">RGB smooth crossfade</option>
+                <option value="4">Cold white step comparison</option>
+              </select>
+            </label>
+            <label>Cycle time (ms)
+              <input type="number" id="analog_demo_period" min="500" max="12000" step="1" required value="3000">
+            </label>
+          </div>
+          <div class="analog-demo-actions">
+            <button type="button" onclick="startAnalogDemo()">Start demo</button>
+            <button type="button" class="secondary outline" onclick="stopAnalogDemo()">Stop demo</button>
+          </div>
+          <div id="analog_demo_status" class="analog-demo-status" style="display: none;"></div>
+        </div>
+      </details>
   </main>
   <article id="toast" style="visibility: hidden;">
     <header>
@@ -503,6 +529,21 @@
     </div>
   </aside>
   <script>
+      let configLoaded = false, guidedActive = false, demoRefresh;
+      const settingsForm = document.querySelector('form[action="/save_config"]');
+      const loadStatus = document.getElementById('config-status');
+      const retryConfig = document.getElementById('retry-config');
+      function enableSave(ready) {
+          configLoaded = ready;
+          settingsForm.querySelector('button[type="submit"]').disabled = !ready;
+          document.getElementById('save-output-tuning').disabled = !ready;
+      }
+      retryConfig.onclick = () => loadCurrentConfig();
+      settingsForm.addEventListener('invalid', event => {
+          for (let parent = event.target.parentElement; parent; parent = parent.parentElement)
+              if (parent.tagName === 'DETAILS') parent.open = true;
+          loadStatus.textContent = 'Correct the highlighted value before saving.';
+      }, true);
       let scanInterval = 3500;
       let cfgDeviceArchitecture = "";
       let cfgBoardArchitecture = ""
@@ -557,11 +598,22 @@
       }
 
       async function loadCurrentConfig() {
+          enableSave(false);
+          retryConfig.hidden = true;
+          loadStatus.textContent = 'Loading controller settings…';
           try {
-              const res = await fetch('/api/get_current_config');
-              if (!res.ok) return;
+              const res = await fetch('/api/get_current_config', {cache:'no-store',signal:AbortSignal.timeout(10000)});
+              if (!res.ok) throw new Error('HTTP ' + res.status);
               const c = await res.json();
               const l = c.config;
+              if (!l || !Number.isInteger(l.type) || l.type<0 || l.type>3 || !Array.isArray(l.segments) ||
+                  !Number.isInteger(l.numLeds) || !Number.isInteger(l.brightness) || typeof l.deviceName !== 'string' ||
+                  typeof l.ethernetEnabled !== 'boolean' || typeof l.analogCalibrationEnabled !== 'boolean')
+                  throw new Error('Incomplete settings');
+              settingsForm.elements.deviceName.required = !!l.deviceName;
+              guidedActive = l.analogCalibrationEnabled === true;
+              document.getElementById('access-state').textContent = l.passwordSet ?
+                  'Admin login is enabled for settings, calibration, reset and uploads.' : 'Admin login is off. Anyone on this network can change settings.';
 
               const SSIDField = l["ssid"];         
               if (SSIDField !== undefined){
@@ -598,7 +650,7 @@
                   fwInfo.innerHTML = `<strong>${cfgDeviceVersion || 'unknown'}</strong> <small style="opacity:0.75">(${cfgDeviceArchitecture || '—'})</small>`;
               }
 
-              const fields = ['type', 'rgbwOrder', 'numLeds', 'relay-gpio', 'relay-inverted', 'brightness', 'r', 'g', 'b', 'standbyOff', 'effect', 'deviceName', 'extraMdnsTag', 'ethernetEnabled', 'calGain', 'calRed', 'calGreen', 'calBlue', 'outputRed', 'outputGreen', 'outputBlue', 'outputWhite', 'outputWarmWhite', 'outputColdWhite', 'outputRedToGreen', 'outputRedToBlue', 'outputGreenToRed', 'outputGreenToBlue', 'outputBlueToRed', 'outputBlueToGreen', 'cctNeutralThreshold', 'cctNeutralFeather', 'cctWarmKelvin', 'cctColdKelvin', 'cctTargetKelvin', 'rgbToWhiteConversion', 'analogGamma', 'analogDither'];
+              const fields = ['type', 'rgbwOrder', 'numLeds', 'relay-gpio', 'relay-inverted', 'brightness', 'r', 'g', 'b', 'standbyOff', 'effect', 'deviceName', 'extraMdnsTag', 'ethernetEnabled', 'calGain', 'calRed', 'calGreen', 'calBlue', 'outputRed', 'outputGreen', 'outputBlue', 'outputWhite', 'outputWarmWhite', 'outputColdWhite', 'outputRedToGreen', 'outputRedToBlue', 'outputGreenToRed', 'outputGreenToBlue', 'outputBlueToRed', 'outputBlueToGreen', 'cctNeutralThreshold', 'cctNeutralFeather', 'cctWarmKelvin', 'cctColdKelvin', 'cctTargetKelvin', 'rgbToWhiteConversion', 'analogGamma', 'analogDither', 'senderLock', 'standbyFadeMs', 'phaseSpread', 'networkRollback'];
               fields.forEach(field => {
                   const el = document.querySelector(`[name="${field}"]`);
                   if (el && l[field] !== undefined){       
@@ -637,9 +689,13 @@
               }
 
               toggleAnalogNetworkOptions();
+              loadStatus.textContent = l.storage || 'Controller settings loaded.';
+              enableSave(true);
+              if (l.type===3) refreshDemo();
           }
           catch (e) {
-              console.error("Config load failed:", e);
+              loadStatus.textContent = 'Could not load settings. Saving is disabled. ' + e.message;
+              retryConfig.hidden = false;
           }
       }
 
@@ -735,7 +791,7 @@
       function toggleAnalogNetworkOptions() {
           const isAnalog = document.getElementById('ledType')?.value === "3";
           document.getElementById('analog-calibration-link').style.display = isAnalog ? 'block' : 'none';
-          document.getElementById('legacy-calibration').style.display = isAnalog ? 'none' : 'block';
+          document.getElementById('legacy-calibration').style.display = isAnalog && guidedActive ? 'none' : 'block';
           document.getElementById('output-preview-panel').style.display = isAnalog ? 'none' : '';
           const ethernetOption = document.getElementById('ethernetOption');
           const ethernetToggle = document.getElementById('ethernet-enabled-toggle');
@@ -762,7 +818,23 @@
           status.setAttribute('aria-invalid', isError ? 'true' : 'false');
       }
 
+      async function refreshDemo() {
+          clearTimeout(demoRefresh);
+          try {
+              const response = await fetch('/api/analog_demo',{cache:'no-store'});
+              if (!response.ok) throw new Error('HTTP ' + response.status);
+              const demo = await response.json();
+              if (demo.active) {
+                  document.getElementById('analogDemoSection').open = true;
+                  document.getElementById('analog_demo_mode').value = demo.mode;
+                  document.getElementById('analog_demo_period').value = demo.periodMs;
+                  setAnalogDemoStatus('Demo running. Stop it to resume playback.');
+                  demoRefresh = setTimeout(refreshDemo, 5000);
+              } else setAnalogDemoStatus('Demo stopped.');
+          } catch (error) { setAnalogDemoStatus('Could not check demo status. ' + error.message, true); }
+      }
       async function startAnalogDemo() {
+          if (!document.getElementById('analog_demo_period').reportValidity()) return;
           const mode = document.getElementById('analog_demo_mode')?.value || '1';
           const period = document.getElementById('analog_demo_period')?.value || '3000';
           const body = new URLSearchParams({ mode, periodMs: period });
@@ -773,7 +845,9 @@
               if (!res.ok) {
                   throw new Error(`HTTP ${res.status}`);
               }
-              setAnalogDemoStatus('Analog PWM demo running. HyperHDR output is paused until Stop demo is pressed.');
+              setAnalogDemoStatus('Demo running for up to one minute. Stop to resume playback.');
+              clearTimeout(demoRefresh);
+              demoRefresh = setTimeout(refreshDemo, 5000);
           }
           catch (err) {
               setAnalogDemoStatus(`Analog PWM demo failed: ${err.message}`, true);
@@ -781,6 +855,7 @@
       }
 
       async function stopAnalogDemo() {
+          clearTimeout(demoRefresh);
           setAnalogDemoStatus('Stopping analog PWM demo...');
 
           try {
@@ -953,10 +1028,14 @@
 
       document.querySelector('form[action="/save_config"]').addEventListener('submit', async (e) => {
           e.preventDefault();
+          if (!configLoaded || (typeof isUpdating !== 'undefined' && isUpdating)) return;
           const f = e.target, btn = f.querySelector('button[type="submit"]');
 
           try {
               const formData = new FormData(f);
+              for (const input of f.querySelectorAll('input[type=checkbox][name]')) {
+                  if (!input.disabled) formData.set(input.name,input.checked ? '1' : '0');
+              }
               
               formData.append("segments", cfgSegments.flatMap(seg => [seg.data, seg.clock, seg.startIndex]).join(","));
 
@@ -970,6 +1049,12 @@
               const res = await fetch(f.action, { method: 'POST', body: new URLSearchParams(formData) });
               if (!res.ok) throw new Error(await res.text());
               const data = await res.json();
+              if (f.elements.adminPassword.value || f.elements.removePassword.checked) {
+                  f.elements.adminPassword.value = '';
+                  f.elements.removePassword.checked = false;
+                  document.getElementById('access-state').textContent = 'Access changed. Reload to verify your login.';
+              }
+              loadStatus.textContent = 'Settings saved.';
               showToast(data.status === 'reboot');
           } catch (err) { alert(err.message); }
           

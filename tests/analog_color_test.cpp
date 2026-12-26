@@ -99,7 +99,9 @@ int main()
     assert(AnalogColor::shadow(3277, 655) == 3277);
     experimental.fadeMs = 9;
     assert(!AnalogColor::valid(experimental));
-    experimental.fadeMs = 20;
+    experimental.fadeMs = 41;
+    assert(!AnalogColor::valid(experimental));
+    experimental.fadeMs = 40;
     assert(AnalogColor::valid(experimental));
     experimental.matrix[0] = 2.1f;
     assert(!AnalogColor::valid(experimental));

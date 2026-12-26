@@ -2,17 +2,25 @@
 
 ## QuinLED theater-lighting development fork
 
-This checkout targets **QuinLED An-Penta-Plus with analog RGB+CCT strips**. The development build is `0.0.5-quinled.4-alpha1`. The revision skips to `.4` because the updater in `.3-alpha1` cannot distinguish another alpha or a stable build of `.3`. Fresh installations use one analog color zone. Existing hardware, calibration and network settings carry over.
+This checkout targets **QuinLED An-Penta-Plus with analog RGB+CCT strips**. The development version is `0.0.5-quinled.4-alpha2`. The fork started with the open-source **upstream 0.0.4** code. The `0.0.5-quinled` prefix preserves update ordering for installed controllers. Fresh installations use one analog color zone. Existing hardware, calibration and network settings carry over.
 
-For a published alpha, open Settings, choose **Include Pre-releases**, then **Check** and **Install Update**. For manual web updates use the asset beginning with `OTA_`. The `factory.bin` image is for initial USB flashing. **Light calibration** shows whether the guided profile is active. Previously saved guided profiles stay active without recalibration.
+For a published alpha, open Settings, choose **Include Pre-releases**, then **Check** and **Install Update**. For manual web updates use the asset beginning with `OTA_`. The `factory.bin` image is for initial USB flashing. A normal OTA upgrade keeps your settings and guided profiles.
 
-Owner clarification (October 30, 2026): calibration will be done **by eye**. The installation uses two An-Penta-Plus controllers; the Dig-Unos are retired. Strip length is estimated at **about 6 feet (1.8 m) per lamp**, pending an on-site check. Treat this length as provisional, not as a verified electrical-load measurement. The guided visual workflow below is the intended calibration method.
+The installation uses two An-Penta-Plus controllers. Strip length is estimated at **about 6 feet (1.8 m) per lamp**. Confirm actual length and load on site. Calibrate by eye against the projector.
 
-Open **Light calibration** from Settings (device path `/analog-calibration.html`). The guide checks the five emitters, balances RGB neutral, compares the white pair against that reference, then tests the combined output and a 16-bit shadow ramp. Adjustments are temporary until **Save calibration & finish**. Stop/discard restores normal operation; incoming UDP color is ignored during a preview, with a 15-second expiry if the page disconnects. Calibration saving changes only the analog profile, leaving Ethernet, Wi-Fi, and standby settings intact.
+Open **Light calibration** from Settings (device path `/analog-calibration.html`). The guide checks five emitters, balances RGB neutral, compares the white pair against that reference, then tests the combined output and a 16-bit shadow ramp. Adjustments are temporary until **Save calibration & finish**. Stop or Discard restores normal operation. Previews block UDP color for up to 15 seconds after the page disconnects. Raw and corrected channel checks expire after 15 seconds. Settings demos stop after one minute.
 
-Saving the guide activates the analog color engine. It decodes the AnimeJaNai addon's gamma-2.2 RGB16 input once, extracts shared white and applies emitter trims in linear light, and quantizes the final channels to PWM. Default PWM remains **19,531 Hz at native 12-bit resolution**. The ESP32’s four fractional duty bits provide finer average brightness. Older non-guided calibrations keep the earlier mixing behavior until the guide is saved.
+The guided engine decodes Theater Lighting’s gamma-2.2 RGB16 input once, extracts shared white, applies emitter trims in linear light and quantizes the final channels to PWM. Default PWM remains **19,531 Hz at native 12-bit resolution**. The ESP32’s four fractional duty bits provide finer average brightness. Legacy corrections remain visible in Settings until a guided profile is active.
 
-**Playback brightness** belongs in Theater Lighting, including each lamp’s balance. In Settings, **16-bit RGB playback brightness** defaults to **AnimeJaNai controls playback**. On a new analog RGB16 DDP stream, the first complete frame at offset zero starts with a 255/255 controller multiplier. A zero multiplier stays black until raised. Choose **Start at the controller brightness** if your sender expects the old behavior. Brightness-only commands during playback take effect on the next packet. After 6.5 seconds without video the controller restores the saved standby brightness and color or standby-off setting.
+**Recheck standby after the first guided save.** A brightness of 63 for a full primary can rise from roughly 5% to 25% of full output before trims. The saved number is unchanged. The guided engine applies the multiplier in linear light.
+
+### Playback brightness
+
+Theater Lighting applies playback brightness and each lamp’s balance. **AnimeJaNai controls playback** starts an analog RGB16 DDP stream with a controller multiplier of 255/255 on the first push. An explicit zero stays muted. **Start at the controller brightness** keeps the current multiplier, so both the addon and the controller dim the output.
+
+Use Theater Lighting 0.2.4 with this firmware. An older addon can reset brightness to full. Setting live brightness to zero mutes immediately, including during a split frame. Other live adjustments apply with incoming data. Saving a fallback or choosing a different brightness mode preserves the current stream. The fallback applies in standby and the new mode takes effect on the next stream. Power-off or a static color ends the stream. The next frame can resume playback at full controller brightness, so use zero to keep a stream muted.
+
+After 6.5 seconds without packets, the controller restores its saved standby settings. When enabled in Theater Lighting, **Signal standby when playback ends** sends a stop message to compatible controllers. A paused player may still send a held color. Stop or the end of that hold releases it. A missing stop packet leaves the normal timeout in effect.
 
 ### Checking both lamps by eye
 
@@ -23,20 +31,34 @@ Use the same projector and room settings on both sides. Keep an existing guided 
 3. Alternate between RGB and the white pair, adjust warm share and brightness, then trim warm and cool separately if needed. Sweep white share to look for a tint or brightness change. Leave playback white share at zero if the whites cannot be matched.
 4. Compare the Theater Lighting neutral, warm and cool references, skin tones and dark scenes. Run the shadow ramp and fade the selected scene. Stop to return to standby, discard to restore the saved profile, or save to activate your changes. Test actual playback on both lamps.
 
+Use **Compare two lamps** to open the other controller by local address. Allow sync on that lamp and enable mirroring on the first. Stop on the first lamp stops both tests. Stop, Discard or Save on the second ends mirroring until you allow it again. Each lamp keeps its own profile and test balance. Raw measurements and saves stay independent. Export the current draft on each controller before making changes. Imports stay in the draft until saved. Switching to legacy retains the guided values for later use.
+
 ### Experimental settings
 
-All four are **off by default**, including after upgrading from an older guided profile. Change one at a time in step 4.
+All four guided options start **off** for new and six-value profiles. Existing opt-ins are preserved. Change one at a time in step 4.
 
-- **13-bit PWM** uses 9,765 Hz. Listen for noise, inspect dim fades and recheck first-visible levels after changing frequency.
-- **Playback interpolation** blends consecutive frames over 10–20 ms. It can add lag. Evaluate it with live video after saving.
+- **13-bit PWM** uses 9,765 Hz and lengthens pulses. Both modes use the same 16-bit input. Listen for noise, inspect dim fades and recheck first-visible levels after changing frequency.
+- **Playback interpolation** blends consecutive frames over 10–40 ms. Try 28 ms at 36 updates per second. It can add lag. Evaluate it with live video after saving.
 - **Recorded shadow levels** lift nonzero channel values, tapering to no correction by 5%. Leave off unless repeatable measurements improve the ramp.
 - **Measured RGB correction** applies a 3 × 3 linear-light matrix before white extraction. Leave it at identity and disabled for calibration by eye. A visual match cannot establish measured accuracy or an exact color temperature.
 
-Settings are verified before replacing the previous configuration. If a save is interrupted, the controller can recover the last working copy on boot. Factory reset removes both copies.
+In **Device settings**, the standby fade, sender lock and staggered PWM phases also start off. Try a 600 ms standby fade with a guided profile. Locking the sender accepts playback from one source IP until the stream ends. Leave phase staggering off unless you measure supply ripple.
+
+### Recovery and updates
+
+Settings and Stats show storage recovery, unreadable storage or a rejected calibration. Stats also shows the stream source, Wi-Fi retries and the ESP32 reset code. Saves are verified before replacing the previous configuration. If a save is interrupted, the controller can recover the last working copy on boot. Factory reset removes both copies. On a USB conversion with a nonempty, unreadable partition, back up existing data first. Factory Reset formats that partition when it cannot mount.
+
+The optional local login protects settings, calibration, uploads and reset. Set a unique password and use the name `admin`. HTTP is unencrypted. The lighting API and UDP remain accessible to playback clients. Keep controllers on a trusted network. A forgotten password may require USB recovery.
+
+The built-in updater checks the GitHub release asset’s SHA-256 against the uploaded bytes. For manual uploads, enter the digest from `SHA256SUMS` to enable the same check. Keep the page open while it checks which version restarted. **Stats** shows the firmware verification state. On bootloaders with rollback support, a new image normally waits for 30 seconds of operation after startup before confirming. The controller defers another upload during that check and through a scheduled reboot. A successful user-requested restart confirms the current image first. If existing settings and their backup are both unreadable, a pending image attempts rollback. Missing settings on first install are initialized normally.
+
+**Before a downgrade**, export each lamp’s guided profile. Alpha1 can read active profiles saved by this build, with playback interpolation capped at 20 ms. Saving in alpha1 can discard longer timings and inactive guided profiles. Keep the exports for reimport after upgrading. In alpha2, ordinary settings saves preserve a rejected profile until you explicitly save a replacement or reset the controller.
+
+Standby renders before network setup. Look for **Hyperk-Setup-XXXXXX**, ending in six digits or letters from the lamp’s Wi-Fi address. If a configured network is unavailable at boot, the lamp retries by restarting after three idle minutes. Opening Settings, submitting changes or uploading firmware postpones that retry. A phone staying connected, automatic scans and Stats polling do not. An unconfigured controller stays in setup. Experimental network rollback stays off by default. When enabled on a compatible bootloader, failed network startup can revert a pending update during a prolonged router outage.
 
 This fork keeps its editable base and adopts the periodic Wi-Fi recovery check from [upstream 0.0.6](https://github.com/awawa-dev/Hyperk/releases/tag/0.0.6). An ESP32 station retries a lost connection every 10 seconds. Setup AP mode and active Ethernet are excluded. The color design follows [linear-light mixing](https://www.w3.org/TR/css-color/#interpolation-space), [emitter output correction](https://esphome.io/components/light/rgbww/#color-correction), and the [An-Penta-Plus PWM limits](https://quinled.info/quinled-an-penta-plus-capabilities/).
 
-Native regression checks (also in CI):
+### Native regression checks
 
 ```sh
 g++ -std=c++17 -Wall -Wextra -Werror -Iinclude tests/analog_color_test.cpp -o analog-color-test
@@ -46,9 +68,11 @@ g++ -std=c++17 -Wall -Wextra -Werror -pthread -Itests/fakes -Iinclude tests/anal
 node tests/ota_test.cjs
 ```
 
-The [build workflow](.github/workflows/build.yml) also runs playback and storage tests with simulated hardware and the build's ArduinoJson dependency. Physical testing is still needed for actual output, power interruption and wireless recovery.
+The [build workflow](.github/workflows/build.yml) also checks the hybrid renderer, UDP playback, OTA requests and settings recovery with simulated hardware and the build’s ArduinoJson dependency. Regenerate the [offline Settings](demo/settings-demo.html) and [calibration](demo/calibration-demo.html) demos with `python tools/build_ui_demo.py`.
 
-Branch pushes and manual runs build and test only. Publishing requires a new tag matching the `version` file exactly. Each release uses a fresh version. The workflow marks alpha, beta and RC builds as prereleases.
+Before calling a build stable, verify one lamp first. Check router recovery, the next update after an interrupted transfer, and settings after restarting. Compare both lamps at playback brightness and at the first visible level of each emitter. A scope or light meter is needed to characterize short pulses, repeated writes and low-light response in both PWM modes. Check noise, flicker, voltage drop and heat on the actual strips before enabling experiments.
+
+Branch pushes and manual runs build and test only. Publishing requires a new tag matching the `version` file exactly. Each release uses a fresh version. The workflow marks alpha, beta and RC builds as prereleases. A retry verifies the existing mirror against the same commit and its checksums, then resumes any incomplete draft. Published binaries are never replaced.
 
 ## Upstream project reference
 

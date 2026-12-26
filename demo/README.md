@@ -1,11 +1,7 @@
-# Hyperk Settings UI Demo
+# Hyperk offline demos
 
-Open `settings-demo.html` directly in a browser to preview the settings UI without an ESP controller.
+Open [Settings](settings-demo.html) or [Light calibration](calibration-demo.html) in a browser. Keep both files together to use the links between them.
 
-The demo uses the real firmware HTML/CSS/JavaScript, plus mocked device API responses. Preview buttons update the output preview swatch instead of sending data to LEDs.
+These pages use the controller interface with simulated responses. They do not connect to a lamp, flash an image or save changes across page loads. Pairing requires two real controllers. Use a real lamp and wall to judge brightness, smoothness and color.
 
-To rebuild the demo after editing files in `data/`:
-
-```powershell
-python tools/build_ui_demo.py
-```
+Regenerate both pages after editing `data/` by running `python tools/build_ui_demo.py` from the repository root.

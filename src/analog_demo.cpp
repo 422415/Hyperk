@@ -47,8 +47,12 @@ namespace
 
     void renderLowEndCrawl(uint32_t elapsedMs)
     {
-        const uint8_t level = static_cast<uint8_t>((static_cast<uint16_t>(easedTriangle(elapsedMs)) * 64 + 127) / 255);
-        Leds::testRawColor(0, 0, 0, 0, 0, level);
+        const float t = (elapsedMs % _periodMs) / float(_periodMs);
+        const float x = 1.0f - std::abs(2.0f*t - 1.0f);
+        const float v = 0.03f * x * x * (3 - 2*x);
+        const auto& led = Config::cfg.led;
+        const auto p = led.analogCalibrationEnabled ? led.analog : AnalogColor::Profile{};
+        Leds::testAnalogLinear(AnalogColor::mixLinear(v,v,v,0,p), p.precision);
     }
 
     void renderRgbCrossfade(uint32_t elapsedMs)
@@ -148,6 +152,10 @@ namespace AnalogDemo
         }
 
         const uint32_t now = millis();
+        if (uint32_t(now - _startedAt) >= 60000U) {
+            stop();
+            return;
+        }
         if (_lastRenderAt != 0 && now - _lastRenderAt < UPDATE_INTERVAL_MS) {
             return;
         }

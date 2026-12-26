@@ -35,7 +35,7 @@ namespace AnalogColor {
         }
         for (float v : p.matrix) if (!std::isfinite(v) || v < -2 || v > 2) return false;
         for (auto n : p.onset) if (n > 655) return false;
-        return p.fadeMs == 0 || (p.fadeMs >= 10 && p.fadeMs <= 20);
+        return p.fadeMs == 0 || (p.fadeMs >= 10 && p.fadeMs <= 40);
     }
 
     inline uint16_t quantize(float linear) {

@@ -75,3 +75,29 @@ select,input[type="number"] { width:100%; min-width:0; background:var(--bg); bor
 summary { cursor:pointer; color:var(--text); margin-bottom:1rem; }
 .sr-only { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; }
 @media(max-width:800px) { main { padding:1.5rem 1rem; }.intro { display:block; }.hardware { border:0; padding:0 0 1rem; }.hardware strong,.hardware span { display:inline; margin-right:.5rem; }.layout { grid-template-columns:1fr; }.test-console { position:static; }.steps { grid-template-columns:repeat(2,1fr); }.panels { padding:1.25rem; min-height:0; }.actions { align-items:stretch; flex-direction:column; }.actions div { display:flex; gap:.5rem; }.actions button { margin:0; flex:1; }.topbar { font-size:.85rem; }.topbar span { display:none; } }
+#workspace input:invalid { outline:2px solid #ff927c; outline-offset:2px; }
+#workspace input, #pairing input { max-width:100%; }
+#workspace input:invalid, #workspace button { scroll-margin-bottom:7rem; }
+#lamp-pair > div { min-width:0; }
+#peer { width:100%; height:85vh; border:1px solid var(--line); border-radius:.75rem; }
+#pairing { margin-bottom:1rem; }
+#pairing input[type=text] { padding:.6rem; color:inherit; background:var(--bg); border:1px solid var(--line); }
+#pairing button { margin:.5rem 0; }
+.quick-test label { margin-top:0; }
+@media(min-width:1050px) {
+  main:has(.paired) { max-width:1700px; }
+  .paired { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:1rem; }
+  .paired .layout { grid-template-columns:minmax(0,1fr); }
+  .paired .test-console { grid-row:1; position:static; }
+  .paired .steps { grid-template-columns:repeat(2,1fr); }
+  #peer { position:sticky; top:1rem; }
+}
+@media(max-width:800px) {
+  body { padding-bottom:7rem; }
+  .quick-test { position:fixed; bottom:0; left:0; right:0; z-index:3; display:flex; gap:1rem; align-items:center; padding:.8rem 1rem calc(.8rem + env(safe-area-inset-bottom)); background:var(--panel); border-top:1px solid var(--line); }
+  .quick-test div { flex:1; min-width:0; }
+  .quick-test label { font-size:.82rem; }
+  .quick-test input { margin-bottom:0; }
+  .quick-test #stop { width:auto; margin:0; }
+  #peer { height:80vh; }
+}

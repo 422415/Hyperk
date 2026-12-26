@@ -9,6 +9,7 @@ namespace AnalogCalibration {
     void preview(const AnalogColor::Profile& profile, uint8_t pattern, float level,
                  uint16_t r, uint16_t g, uint16_t b);
     void stop();
+    bool restoring();
     bool active();
     void loop();
 }

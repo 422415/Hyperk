@@ -14,6 +14,8 @@ struct VolatileState {
     uint8_t  brightness = 255;
     uint32_t streamStartedAt = 0;
     uint32_t streamTimeout = 0;
+    uint32_t senderIp = 0;
+    bool fadingToStandby = false;
 };
 
 namespace Volatile{
@@ -24,7 +26,9 @@ namespace Volatile{
     void updateBrightness(uint8_t  brightness);
     void updatePowerOn(bool on);
     void updateStaticColor(uint8_t red, uint8_t green, uint8_t blue);
-    void updateStreamTimeout(uint32_t timeout = defaultStreamTimeout);
+    void updateStreamTimeout(uint32_t timeout = defaultStreamTimeout, uint32_t senderIp = 0);
+    void finishStream();
+    void endStandbyFade();
 
     void checkStreamTimeout();
 

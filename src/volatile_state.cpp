@@ -36,14 +36,16 @@ namespace Volatile{
     bool updatedStaticColor = false;
 
     void updateBrightness(uint8_t  brightness){
+        internalState.fadingToStandby = false;
         internalState.brightness = brightness;
         updatedBrightness = true;
     };
 
     void updatePowerOn(bool on){
+        if (on && internalState.live) return;
         internalState.on = on;
         updatedPowerOn = true;
-        
+
         updateStreamTimeout(0);
     };
 
@@ -56,7 +58,9 @@ namespace Volatile{
         updateStreamTimeout(0);
     };
 
-    void updateStreamTimeout(uint32_t timeout){
+    void updateStreamTimeout(uint32_t timeout, uint32_t senderIp){
+        internalState.fadingToStandby = false;
+        internalState.senderIp = timeout ? senderIp : 0;
         internalState.streamTimeout = timeout;
         internalState.live = timeout != 0;
         if (internalState.live) {
@@ -65,22 +69,30 @@ namespace Volatile{
         }
     };
 
+    void endStandbyFade() {
+        internalState.fadingToStandby = false;
+    }
+
+    void finishStream() {
+        if (!internalState.live) return;
+        const auto& led = Config::cfg.led;
+        const bool standbyOn = !led.standbyOff && (led.r || led.g || led.b);
+
+        updateBrightness(led.brightness);
+        updateStaticColor(
+            led.standbyOff ? 0 : led.r,
+            led.standbyOff ? 0 : led.g,
+            led.standbyOff ? 0 : led.b);
+        updatePowerOn(standbyOn);
+
+        internalState.fadingToStandby = led.type == LedType::ANALOG_RGBCCT &&
+            led.analogCalibrationEnabled && led.standbyFadeMs != 0;
+    }
+
     void checkStreamTimeout(){
         if (internalState.live && uint32_t(millis() - internalState.streamStartedAt) >= internalState.streamTimeout)
-        {
-            const auto& led = Config::cfg.led;
-            const bool standbyOn = !led.standbyOff && (led.r || led.g || led.b);
-
-            updateBrightness(led.brightness);
-            updateStaticColor(
-                led.standbyOff ? 0 : led.r,
-                led.standbyOff ? 0 : led.g,
-                led.standbyOff ? 0 : led.b);
-            updatePowerOn(standbyOn);
-
-            Log::debug("Stream timeout: restored standby state");
-        }        
-    };    
+            finishStream();
+    };
 
     bool clearUpdatedBrightnessState(){
         bool ret = updatedBrightness;
@@ -104,7 +116,7 @@ namespace Volatile{
         if (Config::cfg.led.relay.gpio < 0)
             return;
 
-        if (internalState.relayEnabled != enable) {            
+        if (internalState.relayEnabled != enable) {
             const auto enableState = (Config::cfg.led.relay.inverted) ? LOW : HIGH;
             const auto disableState = (Config::cfg.led.relay.inverted) ? HIGH : LOW;
 
@@ -120,7 +132,7 @@ namespace Volatile{
             else {
                 digitalWrite(Config::cfg.led.relay.gpio, disableState);
                 Log::debug("Power relay is disabled. GPIO: ", Config::cfg.led.relay.gpio, ", level: ", disableState, ((Config::cfg.led.relay.inverted) ? " (inverted)" : ""));
-            }            
+            }
         }
     }
 }

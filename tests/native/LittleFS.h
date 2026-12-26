@@ -31,8 +31,10 @@ struct TestFS {
     std::map<std::string, std::string> files;
     size_t writeLimit = SIZE_MAX;
     std::string failRename;
-    bool begin() { return true; }
-    bool format() { files.clear(); return true; }
+    bool mountOk = true;
+    int formats = 0;
+    bool begin() { return mountOk; }
+    bool format() { ++formats; mountOk=true; files.clear(); return true; }
     bool exists(const char* path) { return files.count(path) != 0; }
     bool remove(const char* path) { return files.erase(path) != 0; }
     File open(const char* path, const char* mode) {

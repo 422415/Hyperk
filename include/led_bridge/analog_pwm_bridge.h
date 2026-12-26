@@ -79,8 +79,10 @@ struct analog_pwm_bridge : public led_bridge
     bool _linearFrame = false;
     AnalogColor::Channels displayed{}, from{}, goal{};
     uint32_t startedAt = 0, lastTick = 0;
-    uint8_t duration = 0;
-    bool hasLiveFrame = false;
+    uint16_t duration = 0;
+    bool standbyTransition = false, spread = false;
+    bool hasLiveFrame = false, displayedLinear = false;
+    bool retryDuty = false;
 
     bool supportsDoubleBuffering() override
     {
@@ -96,7 +98,8 @@ struct analog_pwm_bridge : public led_bridge
     {
         cancelFade();
         resetFrame();
-        writeChannels(0, 0, 0, 0, 0);
+        displayed = {};
+        writeDisplayed();
     }
 
     bool canRender() override
@@ -114,21 +117,30 @@ struct analog_pwm_bridge : public led_bridge
         if (_sampleCount == 0) {
             return;
         }
+        // A mute can arrive between packets, before the manager handles it.
+        if (Volatile::state.live && !Volatile::state.brightness) {
+            clearAll();
+            return;
+        }
 
         const AnalogColor::Channels next{averageChannel(_sumR), averageChannel(_sumG),
             averageChannel(_sumB), averageChannel(_sumWw), averageChannel(_sumCw)};
         const bool live = _linearFrame && Volatile::state.live;
+        displayedLinear = _linearFrame;
         const auto fade = Config::cfg.led.analog.fadeMs;
-        if (live && hasLiveFrame && fade && Volatile::state.brightness) {
-            tick();
+        const bool standby = _linearFrame && Volatile::state.fadingToStandby;
+        if (standby || (live && hasLiveFrame && fade && Volatile::state.brightness)) {
+            if (!standby) tick();
             from = displayed;
             goal = next;
             startedAt = lastTick = millis();
-            duration = fade;
+            duration = standby ? Config::cfg.led.standbyFadeMs : fade;
+            standbyTransition = standby;
         } else {
+            standbyTransition = false;
             duration = 0;
             displayed = next;
-            writeChannels(next.r, next.g, next.b, next.ww, next.cw, _linearFrame);
+            writeDisplayed();
         }
         hasLiveFrame = live;
         resetFrame();
@@ -138,29 +150,44 @@ struct analog_pwm_bridge : public led_bridge
     // partially received frame or extending its network timeout.
     void tick()
     {
-        if (!Volatile::state.live) { cancelFade(); return; }
-        if (!duration) return;
+        if (standbyTransition ? !Volatile::state.fadingToStandby : !Volatile::state.live) {
+            cancelFade();
+        }
+        if (!duration && !retryDuty) return;
         const uint32_t now = millis();
         if (lastTick == now) return;
         lastTick = now;
+        if (!duration) {
+            writeDisplayed();
+            return;
+        }
         const uint32_t t = std::min<uint32_t>(now - startedAt, duration);
         const auto interpolate = [&](uint16_t a, uint16_t b) -> uint16_t {
             return (a * (duration - t) + b * t + duration / 2) / duration;
         };
         displayed = {interpolate(from.r, goal.r), interpolate(from.g, goal.g), interpolate(from.b, goal.b),
                      interpolate(from.ww, goal.ww), interpolate(from.cw, goal.cw)};
-        writeChannels(displayed.r, displayed.g, displayed.b, displayed.ww, displayed.cw, true);
-        if (t == duration) duration = 0;
+        writeDisplayed();
+        if (t == duration && !retryDuty) {
+            duration = 0;
+            if (standbyTransition) {
+                Volatile::endStandbyFade();
+                standbyTransition = false;
+                Volatile::setRelay(Volatile::state.on);
+            }
+        }
     }
 
     void releaseDriverResources() override
     {
         cancelFade();
+        retryDuty = false;
         if (!_initialized) {
             return;
         }
 
         for (const auto& channel : _channels) {
+            waitForDuty(channel.channel);
             ledc_stop(PWM_MODE, channel.channel, 0);
         }
 
@@ -174,8 +201,13 @@ struct analog_pwm_bridge : public led_bridge
         timerConfig.speed_mode = PWM_MODE;
         const unsigned bits = precision ? 13 : HYPERK_ANALOG_PWM_RESOLUTION_BITS;
         const uint32_t range = (1UL << bits) - 1;
-        if (_initialized && range == maxDuty) return true;
-        if (_initialized) clearAll();
+        if (_initialized && range == maxDuty && spread == Config::cfg.led.phaseSpread) return true;
+        const auto previous = displayed;
+        if (_initialized) {
+            clearAll();
+            for (const auto& channel : _channels)
+                if (!waitForDuty(channel.channel)) return false;
+        }
         timerConfig.duty_resolution = static_cast<ledc_timer_bit_t>(bits);
         timerConfig.timer_num = PWM_TIMER;
         timerConfig.freq_hz = precision ? 9765 : HYPERK_ANALOG_PWM_FREQ_HZ;
@@ -186,6 +218,15 @@ struct analog_pwm_bridge : public led_bridge
             return false;
         }
         maxDuty = range;
+        spread = Config::cfg.led.phaseSpread;
+        if (_initialized) {
+            for (const auto& channel : _channels)
+                ledc_set_duty_with_hpoint(PWM_MODE, channel.channel, 0, phase(channel.channel));
+            if (Volatile::state.live) {
+                displayed = previous;
+                writeDisplayed();
+            }
+        }
         return true;
     }
 
@@ -205,7 +246,7 @@ struct analog_pwm_bridge : public led_bridge
             channelConfig.intr_type = LEDC_INTR_DISABLE;
             channelConfig.timer_sel = PWM_TIMER;
             channelConfig.duty = 0;
-            channelConfig.hpoint = 0;
+            channelConfig.hpoint = phase(channel.channel);
             channelConfig.flags.output_invert = 0;
 
             if (ledc_channel_config(&channelConfig) != ESP_OK) {
@@ -258,7 +299,24 @@ struct analog_pwm_bridge : public led_bridge
     }
 
 private:
-    void cancelFade() { duration = 0; hasLiveFrame = false; }
+    void cancelFade() { duration = 0; hasLiveFrame = false; standbyTransition = false; }
+
+    uint32_t phase(ledc_channel_t channel) const {
+        return spread ? (maxDuty + 1U) * unsigned(channel) / 5U : 0;
+    }
+
+    // ESP32 latches duty asynchronously. A stalled timer must never block
+    // playback indefinitely or have its pending update overwritten.
+    static bool waitForDuty(ledc_channel_t channel) {
+        #if defined(HYPERK_ANALOG_HW_DITHER)
+            auto& ch = LEDC.channel_group[int(PWM_MODE)].channel[int(channel)];
+            const uint32_t start = micros();
+            while (ch.conf1.duty_start) {
+                if (uint32_t(micros() - start) >= 500U) return false;
+            }
+        #endif
+        return true;
+    }
 
     uint16_t averageChannel(uint32_t sum) const
     {
@@ -297,9 +355,10 @@ private:
         return static_cast<uint32_t>(lroundf(n * static_cast<float>(maxDuty << 4)));
     }
 
-    void setDuty(ledc_channel_t channel, uint16_t value, float gamma, bool dither)
+    bool setDuty(ledc_channel_t channel, uint16_t value, float gamma, bool dither)
     {
         const uint32_t duty = dutyFrom16Bit(value, gamma);
+        if (!waitForDuty(channel)) return false;
 
         #if defined(HYPERK_ANALOG_HW_DITHER)
             if (dither) {
@@ -309,27 +368,27 @@ private:
                 auto& ch = LEDC.channel_group[static_cast<int>(PWM_MODE)].channel[static_cast<int>(channel)];
                 ch.duty.duty = duty;
                 ch.conf1.val = (1UL << 31) | (1UL << 30) | (1UL << 20) | (1UL << 10);
-                return;
+                return true;
             }
         #endif
 
-        ledc_set_duty(PWM_MODE, channel, (duty + 8) >> 4);
-        ledc_update_duty(PWM_MODE, channel);
+        return ledc_set_duty(PWM_MODE, channel, (duty + 8) >> 4) == ESP_OK &&
+               ledc_update_duty(PWM_MODE, channel) == ESP_OK;
     }
 
-    void writeChannels(uint16_t r, uint16_t g, uint16_t b, uint16_t ww, uint16_t cw, bool linear = false)
+    void writeDisplayed()
     {
         if (!_initialized) {
             return;
         }
 
-        const float gamma = linear ? 1.0f : Config::cfg.led.output.analogGamma;
-        const bool dither = linear || Config::cfg.led.output.analogDither;
-
-        setDuty(_channels[0].channel, r, gamma, dither);
-        setDuty(_channels[1].channel, g, gamma, dither);
-        setDuty(_channels[2].channel, b, gamma, dither);
-        setDuty(_channels[3].channel, ww, gamma, dither);
-        setDuty(_channels[4].channel, cw, gamma, dither);
+        const float gamma = displayedLinear ? 1.0f : Config::cfg.led.output.analogGamma;
+        const bool dither = displayedLinear || Config::cfg.led.output.analogDither;
+        const uint16_t values[] = {displayed.r, displayed.g, displayed.b, displayed.ww, displayed.cw};
+        retryDuty = false;
+        for (unsigned i = 0; i < 5; ++i) {
+            if (!setDuty(_channels[i].channel, values[i], gamma, dither)) retryDuty = true;
+        }
+        if (retryDuty) lastTick = millis();
     }
 };

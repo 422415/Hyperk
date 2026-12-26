@@ -148,6 +148,10 @@ struct multi_esp32_led_strip_bridge : public led_bridge, InternalBuffer<DOUBLEBU
 
     void releaseDriverResources() override
     {        
+        if (_segments.empty() && !cfgSpi.spi_handle && !cfgSpi.spi_led_buffer) {
+            if constexpr (DOUBLEBUFFER_SUPPORT) this->doubleBuffer.releaseMemory();
+            return;
+        }
         delay(50);
 
         for(auto& segment : _segments)
@@ -180,7 +184,7 @@ struct multi_esp32_led_strip_bridge : public led_bridge, InternalBuffer<DOUBLEBU
     void initializeLedDriver(LedType cfgLedType, uint16_t cfgLedNumLeds, const std::vector<LedConfig::Segment>& cfgSegments,
                             uint8_t calGain, uint8_t calRed, uint8_t calGreen, uint8_t calBlue) override
     {
-        if (cfgSegments.size() < 0) return;
+        if (cfgSegments.empty()) return;
 
         if constexpr (DOUBLEBUFFER_SUPPORT) {
             if (!this->doubleBuffer.init(cfgLedNumLeds)) return;

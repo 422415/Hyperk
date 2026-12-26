@@ -42,6 +42,7 @@ namespace AnalogCalibration {
     }
 
     bool active() { return previewActive.load(); }
+    bool restoring() { return rendering && !active(); }
 
     void loop() {
         Preview current;

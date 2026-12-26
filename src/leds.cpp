@@ -32,6 +32,8 @@
 #include "calibration.h"
 #include "volatile_state.h"
 #include "analog_color.h"
+#include "analog_calibration.h"
+#include "analog_demo.h"
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
 #if defined(USE_MULTI_ESP32_LED_STRIP) && defined(USE_ANALOG_PWM)
@@ -141,9 +143,12 @@ namespace Leds{
         if (!updated) return;
         const bool scale = prepareBrightness();
 
-        // Power and static color commands end a stream. Brightness alone must
-        // leave the live frame and relay untouched until the next packet.
-        if (!Volatile::state.live)
+        // Mute immediately, including the samples of a frame still arriving.
+        // Preserve ownership and relay power for the rest of the stream.
+        if (Volatile::state.live) {
+            if (!Volatile::state.brightness && Config::cfg.led.type == LedType::ANALOG_RGBCCT)
+                renderer.clearAll();
+        } else
         {
             tryWaitForRenderer();
 
@@ -151,7 +156,7 @@ namespace Leds{
             auto g = (Volatile::state.on) ? Volatile::state.staticColor.green : 0;
             auto b = (Volatile::state.on) ? Volatile::state.staticColor.blue : 0;
 
-            Volatile::setRelay(r || g || b);
+            if (!Volatile::state.fadingToStandby) Volatile::setRelay(r || g || b);
             
             for(int i = 0; i < getLedsNumber(); i++) {
                 if (scale)
@@ -205,11 +210,27 @@ namespace Leds{
         const uint8_t standbyG = cfg.led.standbyOff ? 0 : cfg.led.g;
         const uint8_t standbyB = cfg.led.standbyOff ? 0 : cfg.led.b;
 
+        bool reuse = false;
+        #ifdef USE_ANALOG_PWM
+            if (ledDriverInitialized && cfg.led.type == LedType::ANALOG_RGBCCT &&
+                renderer.getLedsNumber() == std::max<int>(1, cfg.led.numLeds)) {
+                reuse = renderer.configureTimer(cfg.led.analogCalibrationEnabled && cfg.led.analog.precision);
+            }
+        #endif
+        if (!reuse)
+            initLEDs(cfg.led.type, cfg.led.numLeds, cfg.led.segments, cfg.led.calibration.gain, cfg.led.calibration.red, cfg.led.calibration.green, cfg.led.calibration.blue);
+        if (AnalogCalibration::active()) {
+            // The preview supplies its own output, including relay power.
+            Volatile::updateStreamTimeout(0);
+            return;
+        }
+        // A routine save or the end of a preview can race a new live frame.
+        // Leave it visible until the next packet or normal standby timeout.
+        if (reuse && Volatile::state.live) return;
         Volatile::setRelay(standbyOn);
-        initLEDs(cfg.led.type, cfg.led.numLeds, cfg.led.segments, cfg.led.calibration.gain, cfg.led.calibration.red, cfg.led.calibration.green, cfg.led.calibration.blue);
         Volatile::updateBrightness(cfg.led.brightness);
-        Volatile::updatePowerOn(standbyOn);
         Volatile::updateStaticColor(standbyR, standbyG, standbyB);
+        Volatile::updatePowerOn(standbyOn);
     }
 
     inline uint8_t scaleGain(uint8_t v, uint8_t gain)
@@ -449,7 +470,7 @@ namespace Leds{
     void testRawColor(uint8_t r, uint8_t g, uint8_t b, uint8_t w, uint8_t ww, uint8_t cw)
     {
         tryWaitForRenderer();
-        Volatile::setRelay(r || g || b || w || ww || cw);
+        Volatile::setRelay(AnalogDemo::active() || r || g || b || w || ww || cw);
 
         uint16_t ww16 = to16(ww);
         uint16_t cw16 = to16(cw);

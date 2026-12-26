@@ -350,6 +350,61 @@ details summary[role="button"]:focus {
   cursor: pointer;
 }
 
+.analog-demo-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 0.8fr);
+  gap: 1rem;
+  align-items: end;
+}
+
+.analog-demo-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 12rem));
+  gap: 0.5rem;
+  justify-content: end;
+  margin-top: 0.5rem;
+}
+
+.analog-demo-actions button {
+  margin-bottom: 0;
+}
+
+.analog-demo-status {
+  margin-top: 1rem;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--pico-form-element-border-color);
+  border-radius: var(--pico-border-radius);
+  color: var(--pico-muted-color);
+}
+
+.standby-color-block {
+  margin-bottom: 1rem;
+}
+
+.standby-color-editor {
+  display: grid;
+  grid-template-columns: 5rem minmax(0, 1fr);
+  gap: 1rem;
+  align-items: start;
+}
+
+#standby-color-picker {
+  width: 5rem;
+  height: 5rem;
+  margin: 0;
+  padding: 0.25rem;
+}
+
+.standby-rgb-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1rem;
+}
+
+.standby-rgb-grid input[type="number"] {
+  margin-bottom: 0.35rem;
+}
+
 .output-preview-panel {
   position: fixed;
   right: 1rem;
@@ -455,8 +510,20 @@ details summary[role="button"]:focus {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .tuning-grid {
+  .tuning-grid,
+  .analog-demo-grid,
+  .analog-demo-actions {
     grid-template-columns: 1fr;
+  }
+
+  .standby-color-editor,
+  .standby-rgb-grid {
+    grid-template-columns: 1fr;
+  }
+
+  #standby-color-picker {
+    width: 100%;
+    height: 4rem;
   }
 
   .test-grid {
@@ -478,8 +545,11 @@ details summary[role="button"]:focus {
 
 <script>
 (() => {
-  const demoConfig = {"ssid": "Theater WiFi", "architecture": "ESP32", "board": "esp32-wled-esp32-ota-quinled-rgbw", "version": "0.0.4-quinled.14-demo", "segments": [{"data": 2, "clock": 0, "startIndex": 0}], "segmentSupported": 0, "apMode": false, "type": 3, "rgbwOrder": 1, "numLeds": 1, "relay-gpio": -1, "relay-inverted": false, "brightness": 255, "r": 255, "g": 255, "b": 0, "standbyOff": false, "effect": 0, "deviceName": "hyperk-demo", "extraMdnsTag": "wled", "ethernetEnabled": false, "calGain": 255, "calRed": 176, "calGreen": 176, "calBlue": 112, "outputRed": 255, "outputGreen": 255, "outputBlue": 255, "outputWhite": 255, "outputWarmWhite": 0, "outputColdWhite": 255, "outputRedToGreen": 0, "outputRedToBlue": 0, "outputGreenToRed": 0, "outputGreenToBlue": 0, "outputBlueToRed": 0, "outputBlueToGreen": 0, "cctNeutralThreshold": 24, "cctWarmKelvin": 3000, "cctColdKelvin": 6500, "cctTargetKelvin": 6500, "rgbToWhiteConversion": false};
-  const nativeFetch = window.fetch ? window.fetch.bind(window) : null;
+  const demoConfig = {"ssid": "Theater WiFi", "architecture": "ESP32", "board": "esp32-wled-esp32-ota-quinled-rgbw", "version": "0.0.5-quinled.4-alpha2-demo", "segments": [{"data": 2, "clock": 0, "startIndex": 0}], "segmentSupported": 0, "apMode": false, "type": 3, "rgbwOrder": 1, "numLeds": 1, "relay-gpio": -1, "relay-inverted": false, "brightness": 255, "r": 255, "g": 255, "b": 0, "standbyOff": false, "analogCalibrationEnabled": false, "addonBrightness": true, "phaseSpread": false, "senderLock": false, "standbyFadeMs": 0, "networkRollback": false, "passwordSet": false, "storage": "Offline demo. Changes last until you leave this page.", "effect": 0, "deviceName": "hyperk-demo", "extraMdnsTag": "wled", "ethernetEnabled": false, "calGain": 255, "calRed": 176, "calGreen": 176, "calBlue": 112, "outputRed": 255, "outputGreen": 255, "outputBlue": 255, "outputWhite": 255, "outputWarmWhite": 0, "outputColdWhite": 255, "outputRedToGreen": 0, "outputRedToBlue": 0, "outputGreenToRed": 0, "outputGreenToBlue": 0, "outputBlueToRed": 0, "outputBlueToGreen": 0, "analogGamma": 2.2, "analogDither": true, "cctNeutralThreshold": 24, "cctNeutralFeather": 16, "cctWarmKelvin": 3000, "cctColdKelvin": 6500, "cctTargetKelvin": 6500, "rgbToWhiteConversion": false};
+  let demoUntil = 0, demoMode = 1, demoPeriod = 3000;
+  let profile = {red:1,green:1,blue:1,whiteLevel:1,warmFraction:0,whiteMix:0,warmTrim:1,coolTrim:1,
+    precision:false,fadeMs:0,compensate:false,matrixEnabled:false,onset:[0,0,0,0,0],matrix:[1,0,0,0,1,0,0,0,1]};
+  navigator.sendBeacon = () => true;
 
   function jsonResponse(data, status = 200) {
     return new Response(JSON.stringify(data), {
@@ -580,12 +650,14 @@ details summary[role="button"]:focus {
   async function handleSaveConfig(init) {
     const p = await paramsFromBody(init);
     p.forEach((value, key) => {
-      if (key in demoConfig) {
+      if (typeof demoConfig[key] === "boolean") demoConfig[key] = value === "1";
+      else if (Object.hasOwn(demoConfig, key)) {
         const numeric = Number(value);
         demoConfig[key] = Number.isFinite(numeric) && value.trim() !== "" ? numeric : value;
       }
     });
-    demoConfig.rgbToWhiteConversion = p.has("rgbToWhiteConversion");
+    if (p.get("adminPassword")) demoConfig.passwordSet = true;
+    if (p.get("removePassword")==="1") demoConfig.passwordSet = false;
     return jsonResponse({ status: "saved" });
   }
 
@@ -595,6 +667,29 @@ details summary[role="button"]:focus {
 
     if (isPath(path, "/api/get_current_config")) {
       return jsonResponse({ config: demoConfig });
+    }
+    if (isPath(path, "/api/analog_demo_stop")) {
+      demoUntil = 0;
+      return jsonResponse({});
+    }
+    if (isPath(path, "/api/analog_demo")) {
+      if (init.method === "POST") {
+        const p = await paramsFromBody(init);
+        demoMode = Number(p.get("mode"));
+        demoPeriod = Number(p.get("periodMs"));
+        demoUntil = Date.now() + 60000;
+      }
+      return jsonResponse({active:Date.now() < demoUntil, mode:demoMode, periodMs:demoPeriod});
+    }
+    if (isPath(path, "/api/analog_calibration")) {
+      const p = await paramsFromBody(init);
+      if (p.get("action") === "save") {
+        profile = JSON.parse(p.get("profile"));
+        demoConfig.analogCalibrationEnabled = true;
+      }
+      if (p.get("action") === "legacy") demoConfig.analogCalibrationEnabled = false;
+      return jsonResponse({deviceName:demoConfig.deviceName, supported:true,
+        enabled:demoConfig.analogCalibrationEnabled, profile});
     }
     if (isPath(path, "/api/test_corrected_color")) {
       return handleCorrectedPreview(init);
@@ -616,7 +711,7 @@ details summary[role="button"]:focus {
       ]);
     }
     if (isPath(path, "/api/stats")) {
-      return jsonResponse({ fps: 60, clients: 1, uptime: 12345 });
+      return jsonResponse({ VERSION: demoConfig.version, OTA: "Offline demo. No firmware was written.", OTA_PENDING: false });
     }
     if (isPath(path, "/ota")) {
       return textResponse("DEMO OTA OK");
@@ -629,16 +724,17 @@ details summary[role="button"]:focus {
         tag_name: demoConfig.version,
         prerelease: false,
         assets: [{
-          name: "OTA_Hyperk_0.0.4-quinled.analog_esp32-wled-esp32-ota-quinled-rgbw.bin",
+          name: "OTA_Hyperk_" + demoConfig.version + "_" + demoConfig.board + ".bin",
+          digest: "sha256:" + "a".repeat(64),
           browser_download_url: "https://example.invalid/demo.bin"
         }]
       }]);
     }
-    if (raw === "https://example.invalid/demo.bin") {
+    if (raw.startsWith("https://raw.githubusercontent.com/422415/Hyperk/")) {
       return textResponse("demo firmware");
     }
 
-    return nativeFetch ? nativeFetch(input, init) : textResponse("Not mocked", 404);
+    return textResponse("Not mocked", 404);
   };
 
   window.XMLHttpRequest = function DemoXMLHttpRequest() {
@@ -681,14 +777,22 @@ details summary[role="button"]:focus {
       </li>
     </ul>
     <ul>
-      <li><a href="/">Home</a></li>
-      <li><a href="/settings.html">Settings</a></li>
-      <li><a href="/stats.html">Stats</a></li>
+      <li><a href="settings-demo.html">Home</a></li>
+      <li><a href="settings-demo.html">Settings</a></li>
+      <li><a href="calibration-demo.html">Light calibration</a></li>
+      <li><a href="settings-demo.html">Stats</a></li>
     </ul>
   </nav>
 
   <main class="container">
     <h1>Settings</h1>
+    <p id="config-status" role="status">Loading controller settings…</p>
+    <button id="retry-config" type="button" hidden>Retry loading settings</button>
+    <article id="analog-calibration-link" style="display:none">
+      <h3>Calibrate your An-Penta-Plus</h3>
+      <p>Check the channels, balance RGB, and match the white LEDs with live tests on the actual lamp.</p>
+      <a href="calibration-demo.html" role="button">Open guided light calibration</a>
+    </article>
 
     <!-- WiFi settings -->
     <form action="/save_wifi" method="POST">
@@ -755,6 +859,29 @@ details summary[role="button"]:focus {
           <label id="numLedsLabel">Number of LEDs
             <input type="number" name="numLeds" min="1" max="2000" value="16" required>
           </label>
+          <div id="analogAverageControls" class="analog-average-controls" style="display: none;">
+            <label><input type="checkbox" name="senderLock"> Accept playback only from the first sender until standby</label>
+            <label>Fade to standby in milliseconds
+              <input type="number" name="standbyFadeMs" min="0" max="5000" step="1" value="0" required>
+            </label>
+            <small>Guided calibration only. Zero switches instantly. Try 600 for a gentle fade. The stream ends after 6.5 seconds of silence or an optional stop signal from the addon.</small>
+            <label><input type="checkbox" name="phaseSpread"> Stagger PWM channel starts</label>
+            <small>Experimental. Leave off unless you have measured supply ripple. Recheck the darkest levels if enabled.</small>
+            <label>16-bit RGB playback brightness
+              <select name="addonBrightness">
+                <option value="1">AnimeJaNai controls playback</option>
+                <option value="0">Start at the controller brightness</option>
+              </select>
+            </label>
+            <small>This choice takes effect when the next stream starts. AnimeJaNai applies brightness and lamp balance. Choose controller brightness for an extra multiplier. Use Theater Lighting 0.2.4 or later to keep live adjustments. To mute until playback stops, set live brightness to zero. Off and static colors can be replaced by the next frame.</small>
+            <label>
+              <input type="checkbox" id="disableAnalogAveraging" role="switch">
+              Disable firmware averaging
+            </label>
+            <small>
+              0 disables firmware averaging and uses one input zone. Values 2+ average that many HyperHDR zones into the single analog lamp output.
+            </small>
+          </div>
 
           <div id="segmentContainer">
           </div>
@@ -784,7 +911,7 @@ details summary[role="button"]:focus {
         </div>
       </details>
 
-      <details ontoggle="loadSubScript('calibration', 'setupCalibration');">
+      <details id="legacy-calibration" ontoggle="loadSubScript('calibration', 'setupCalibration');">
         <summary role="button" class="outline secondary">Output Calibration</summary>
         <div>
           <div id="whiteCalibration" style="display: none;">
@@ -807,8 +934,20 @@ details summary[role="button"]:focus {
               <label>Cold LED K <input type="number" name="cctColdKelvin" min="1000" max="10000" value="6500"></label>
               <label>Target white K <input type="number" name="cctTargetKelvin" min="1000" max="10000" value="6500"></label>
               <label>Neutral threshold <input type="number" name="cctNeutralThreshold" min="0" max="255" value="24"></label>
+              <label>Neutral feather <input type="number" name="cctNeutralFeather" min="0" max="255" value="16"></label>
               <button type="button" id="cct-screen-white">Set 6500K</button>
               <button type="button" id="cct-cold-only">Cold Only</button>
+            </div>
+            <p class="tuning-note">Feather softens the white-extraction edge above the threshold so slowly drifting near-neutral colors never jump between the RGB and white channels. 0 = hard edge (legacy).</p>
+
+            <h5>Analog PWM quality</h5>
+            <p class="tuning-note">Legacy profile: gamma decodes the incoming signal for PWM. Fractional duty provides finer average brightness; the timer remains 12-bit. Use guided light calibration for the new linear-light engine.</p>
+            <div class="calibration-grid analog-cct-grid">
+              <label>PWM gamma <input type="number" name="analogGamma" min="1" max="3" step="0.05" value="2.2"></label>
+              <label class="white-mixer-control">
+                <input type="checkbox" name="analogDither" role="switch" checked>
+                Hardware dithering
+              </label>
             </div>
           </div>
 
@@ -908,7 +1047,7 @@ details summary[role="button"]:focus {
             </section>
             <div class="tuning-actions">
               <button type="button" id="reset-output-tuning" class="secondary outline">Reset</button>
-              <button type="button" id="save-output-tuning">Save</button>
+              <button type="button" id="save-output-tuning" disabled>Save</button>
             </div>
             <h5>Preview physical channels</h5>
             <div class="test-grid">
@@ -944,32 +1083,31 @@ details summary[role="button"]:focus {
         </div>
       </details>
 
+
       <details>
-        <summary role="button" class="outline secondary">Standby Light State</summary>
+        <summary role="button" class="outline secondary">No-Data / Standby Light</summary>
         <div>
+          <p class="tuning-note">During playback, saving leaves live brightness alone. This fallback applies when the stream ends or after about 6.5 seconds without data. While idle, changes apply immediately.</p>
           <label>
             <input type="checkbox" name="standbyOff" role="switch" id="standby-off-toggle">
-            Standby / connection lost light off
+            Keep lights off when no data is received
           </label>
 
-          <label>Brightness (1–255)
+          <label>Fallback brightness (1-255)
             <input type="number" name="brightness" min="1" max="255" value="255" oninput="this.nextElementSibling.value=this.value"><input type="range" min="1" max="255" value="255" oninput="this.previousElementSibling.value=this.value">
           </label>
 
-          <label>Standby Color
-            <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 1rem;">
+          <div class="standby-color-block">
+            <label for="standby-color-picker">Fallback static color</label>
+            <div class="standby-color-editor">
+              <input type="color" id="standby-color-picker" value="#c42008" aria-label="Fallback static color">
+              <div class="standby-rgb-grid">
               <label>R <input type="number" name="r" min="0" max="255" value="196" oninput="this.nextElementSibling.value=this.value"><input type="range" min="0" max="255" value="196" oninput="this.previousElementSibling.value=this.value"></label>
               <label>G <input type="number" name="g" min="0" max="255" value="32" oninput="this.nextElementSibling.value=this.value"><input type="range" min="0" max="255" value="32" oninput="this.previousElementSibling.value=this.value"></label>
               <label>B <input type="number" name="b" min="0" max="255" value="8" oninput="this.nextElementSibling.value=this.value"><input type="range" min="0" max="255" value="8" oninput="this.previousElementSibling.value=this.value"></label>
+              </div>
             </div>
-          </label>
-
-          <label>Standby Effect
-            <select name="effect">
-              <option value="0">Solid Color</option>
-              <option value="1">Rainbow</option>
-            </select>
-          </label>
+          </div>
         </div>
       </details>
 
@@ -977,7 +1115,7 @@ details summary[role="button"]:focus {
         <summary role="button" class="outline secondary">Network</summary>
         <div>
           <label>Device Name (MDNS)
-            <input type="text" name="deviceName" maxlength="15">
+            <input type="text" name="deviceName" maxlength="15" pattern=".*[a-zA-Z0-9].*" title="Use a name containing a letter or number.">
           </label>
         </div>
         <div>
@@ -1006,6 +1144,7 @@ details summary[role="button"]:focus {
             <small style="display: block; color: var(--pico-muted-color); margin-bottom: 0.25rem;">Current Firmware</small>
             <strong style="font-size: 1.25rem;" id="firmware_version_info">—</strong>
           </div>
+          <p>Before downgrading, export this lamp’s profile in <a href="calibration-demo.html">guided calibration</a>. Older firmware can discard inactive profiles and shorten interpolation to 20 ms.</p>
 
           <div style="margin-bottom: 1.5rem;">
             <label for="ota_channel" style="margin-bottom: 0.5rem; display: block;">Update Channel</label>
@@ -1024,6 +1163,7 @@ details summary[role="button"]:focus {
 
           <div id="ota_status_area" style="display: none; margin-top: 1.5rem; padding: 1.5rem 1rem; background: var(--card-sectionning-background-color); border: 1px solid #eab308; border-radius: var(--border-radius); text-align: center;">
             <p id="ota_status_text" style="margin-bottom: 1rem; font-size: 1.1rem; font-weight: bold;">Checking...</p>
+            <button type="button" id="reload-after-ota" hidden onclick="location.reload()">Reload settings</button>
             <progress id="ota_progress" value="0" max="100" style="display: none;"></progress>
 
             <button type="button" id="install_update_btn" style="display: none; margin-top: 0.5rem; background-color: #eab308; border-color: #eab308; color: #111; font-weight: bold; width: 100%;" onclick="startOtaUpdate()">
@@ -1032,6 +1172,9 @@ details summary[role="button"]:focus {
           </div>
 
           <div style="margin-top: 1.5rem; padding-top: 1.5rem; border-top: 1px solid var(--pico-form-element-border-color);">
+            <label>Expected SHA-256 for a manual upload (optional)
+              <input type="text" id="ota-digest" autocomplete="off" spellcheck="false" placeholder="64 hexadecimal characters">
+            </label>
             <label for="manual_ota_file" style="margin-bottom: 0.5rem; display: block;">Manual firmware upload</label>
             <div style="display: flex; gap: 0.5rem; align-items: stretch;">
               <input type="file" id="manual_ota_file" accept=".bin" style="margin-bottom: 0; flex: 1;">
@@ -1065,8 +1208,43 @@ details summary[role="button"]:focus {
         </div>
       </details>
 
-      <button type="submit">Save Settings</button>
+      <details>
+        <summary role="button" class="outline secondary">Controller access and recovery</summary>
+        <p id="access-state"></p>
+        <label>New admin password
+          <input type="password" name="adminPassword" autocomplete="new-password" minlength="12" maxlength="96" placeholder="Leave blank to keep current access">
+        </label>
+        <small>Use a unique password on a trusted network. Login uses the name admin. Local HTTP is unencrypted. Lighting commands remain available to the addon. Losing this password can require a USB reset.</small>
+        <label><input type="checkbox" name="removePassword"> Remove the saved password</label>
+        <label><input type="checkbox" name="networkRollback"> Try the previous OTA image after a failed network startup</label>
+        <small>Experimental. Requires rollback support in the bootloader. A network outage can also cause rollback. Leave off until tested.</small>
+      </details>
+      <button type="submit" disabled>Save Settings</button>
     </form>
+      <details id="analogDemoSection" style="display: none;">
+        <summary role="button" class="outline secondary">Analog PWM Demo</summary>
+        <div>
+          <p class="tuning-note">These tests pause video for up to one minute. The shadow ramp uses the guided profile when enabled. Other demos test raw channels.</p>
+          <div class="analog-demo-grid">
+            <label>Demo pattern
+              <select id="analog_demo_mode">
+                <option value="1">Cold white breathing ramp</option>
+                <option value="2">16-bit neutral shadow ramp</option>
+                <option value="3">RGB smooth crossfade</option>
+                <option value="4">Cold white step comparison</option>
+              </select>
+            </label>
+            <label>Cycle time (ms)
+              <input type="number" id="analog_demo_period" min="500" max="12000" step="1" required value="3000">
+            </label>
+          </div>
+          <div class="analog-demo-actions">
+            <button type="button" onclick="startAnalogDemo()">Start demo</button>
+            <button type="button" class="secondary outline" onclick="stopAnalogDemo()">Stop demo</button>
+          </div>
+          <div id="analog_demo_status" class="analog-demo-status" style="display: none;"></div>
+        </div>
+      </details>
   </main>
   <article id="toast" style="visibility: hidden;">
     <header>
@@ -1110,6 +1288,21 @@ details summary[role="button"]:focus {
     </div>
   </aside>
   <script>
+      let configLoaded = false, guidedActive = false, demoRefresh;
+      const settingsForm = document.querySelector('form[action="/save_config"]');
+      const loadStatus = document.getElementById('config-status');
+      const retryConfig = document.getElementById('retry-config');
+      function enableSave(ready) {
+          configLoaded = ready;
+          settingsForm.querySelector('button[type="submit"]').disabled = !ready;
+          document.getElementById('save-output-tuning').disabled = !ready;
+      }
+      retryConfig.onclick = () => loadCurrentConfig();
+      settingsForm.addEventListener('invalid', event => {
+          for (let parent = event.target.parentElement; parent; parent = parent.parentElement)
+              if (parent.tagName === 'DETAILS') parent.open = true;
+          loadStatus.textContent = 'Correct the highlighted value before saving.';
+      }, true);
       let scanInterval = 3500;
       let cfgDeviceArchitecture = "";
       let cfgBoardArchitecture = ""
@@ -1124,7 +1317,7 @@ details summary[role="button"]:focus {
               console.log(`Loading module: ${scriptName}`);
 
               const script = document.createElement('script');
-              script.src = `/${scriptName}.js?v=0.0.4-quinled.14`;
+              script.src = `/${scriptName}.js?v=0.0.5-quinled.4-alpha2`;
 
               script.onload = () => {
                   loadedScripts[scriptName] = true;
@@ -1164,11 +1357,22 @@ details summary[role="button"]:focus {
       }
 
       async function loadCurrentConfig() {
+          enableSave(false);
+          retryConfig.hidden = true;
+          loadStatus.textContent = 'Loading controller settings…';
           try {
-              const res = await fetch('/api/get_current_config');
-              if (!res.ok) return;
+              const res = await fetch('/api/get_current_config', {cache:'no-store',signal:AbortSignal.timeout(10000)});
+              if (!res.ok) throw new Error('HTTP ' + res.status);
               const c = await res.json();
               const l = c.config;
+              if (!l || !Number.isInteger(l.type) || l.type<0 || l.type>3 || !Array.isArray(l.segments) ||
+                  !Number.isInteger(l.numLeds) || !Number.isInteger(l.brightness) || typeof l.deviceName !== 'string' ||
+                  typeof l.ethernetEnabled !== 'boolean' || typeof l.analogCalibrationEnabled !== 'boolean')
+                  throw new Error('Incomplete settings');
+              settingsForm.elements.deviceName.required = !!l.deviceName;
+              guidedActive = l.analogCalibrationEnabled === true;
+              document.getElementById('access-state').textContent = l.passwordSet ?
+                  'Admin login is enabled for settings, calibration, reset and uploads.' : 'Admin login is off. Anyone on this network can change settings.';
 
               const SSIDField = l["ssid"];
               if (SSIDField !== undefined){
@@ -1205,7 +1409,7 @@ details summary[role="button"]:focus {
                   fwInfo.innerHTML = `<strong>${cfgDeviceVersion || 'unknown'}</strong> <small style="opacity:0.75">(${cfgDeviceArchitecture || '—'})</small>`;
               }
 
-              const fields = ['type', 'rgbwOrder', 'numLeds', 'relay-gpio', 'relay-inverted', 'brightness', 'r', 'g', 'b', 'standbyOff', 'effect', 'deviceName', 'extraMdnsTag', 'ethernetEnabled', 'calGain', 'calRed', 'calGreen', 'calBlue', 'outputRed', 'outputGreen', 'outputBlue', 'outputWhite', 'outputWarmWhite', 'outputColdWhite', 'outputRedToGreen', 'outputRedToBlue', 'outputGreenToRed', 'outputGreenToBlue', 'outputBlueToRed', 'outputBlueToGreen', 'cctNeutralThreshold', 'cctWarmKelvin', 'cctColdKelvin', 'cctTargetKelvin', 'rgbToWhiteConversion'];
+              const fields = ['type', 'rgbwOrder', 'numLeds', 'relay-gpio', 'relay-inverted', 'brightness', 'r', 'g', 'b', 'standbyOff', 'effect', 'deviceName', 'extraMdnsTag', 'ethernetEnabled', 'calGain', 'calRed', 'calGreen', 'calBlue', 'outputRed', 'outputGreen', 'outputBlue', 'outputWhite', 'outputWarmWhite', 'outputColdWhite', 'outputRedToGreen', 'outputRedToBlue', 'outputGreenToRed', 'outputGreenToBlue', 'outputBlueToRed', 'outputBlueToGreen', 'cctNeutralThreshold', 'cctNeutralFeather', 'cctWarmKelvin', 'cctColdKelvin', 'cctTargetKelvin', 'rgbToWhiteConversion', 'analogGamma', 'analogDither', 'senderLock', 'standbyFadeMs', 'phaseSpread', 'networkRollback'];
               fields.forEach(field => {
                   const el = document.querySelector(`[name="${field}"]`);
                   if (el && l[field] !== undefined){
@@ -1219,6 +1423,9 @@ details summary[role="button"]:focus {
                   }
               });
 
+              document.querySelector('[name="addonBrightness"]').value = l.addonBrightness === false ? '0' : '1';
+              refreshStandbyControls();
+
               if (l["apMode"] === true) {
                   document.getElementById("wifi_configuration_page").style.display = "block";
                   document.getElementById("ota_page").style.display = "block";
@@ -1231,19 +1438,29 @@ details summary[role="button"]:focus {
                   toggleCalibration();
               }
 
+              // The hardware panel loads gpio.js on first open. Zero is valid
+              // for one analog zone even when saving with the panel closed.
+              if (document.getElementById('ledType').value === "3") {
+                  document.querySelector('input[name="numLeds"]').min = 0;
+              }
               if (typeof setupPinValidator === "function") {
                   setupPinValidator();
               }
 
               toggleAnalogNetworkOptions();
+              loadStatus.textContent = l.storage || 'Controller settings loaded.';
+              enableSave(true);
+              if (l.type===3) refreshDemo();
           }
           catch (e) {
-              console.error("Config load failed:", e);
+              loadStatus.textContent = 'Could not load settings. Saving is disabled. ' + e.message;
+              retryConfig.hidden = false;
           }
       }
 
       document.addEventListener('DOMContentLoaded', () => {
           setupOutputPreviewPanel();
+          setupStandbyColorControls();
 
           const relayToggle = document.getElementById('relay-enable-toggle');
           const relayGpioInput = document.querySelector('input[name="relay-gpio"]');
@@ -1266,10 +1483,78 @@ details summary[role="button"]:focus {
           loadCurrentConfig();
       });
 
+      function standbyChannelInput(name) {
+          return document.querySelector(`input[type="number"][name="${name}"]`);
+      }
+
+      function updateStandbyColorPicker() {
+          const picker = document.getElementById('standby-color-picker');
+          if (!picker) return;
+
+          const toHex = (name) => {
+              const value = Math.max(0, Math.min(255, parseInt(standbyChannelInput(name)?.value || '0', 10)));
+              return value.toString(16).padStart(2, '0');
+          };
+          picker.value = `#${toHex('r')}${toHex('g')}${toHex('b')}`;
+      }
+
+      function refreshStandbyControls() {
+          const disabled = document.getElementById('standby-off-toggle')?.checked === true;
+          const picker = document.getElementById('standby-color-picker');
+          if (picker) picker.disabled = disabled;
+
+          ['brightness', 'r', 'g', 'b'].forEach((name) => {
+              const number = document.querySelector(`input[type="number"][name="${name}"]`);
+              if (!number) return;
+              number.disabled = disabled;
+              const range = number.nextElementSibling;
+              if (range?.type === 'range') range.disabled = disabled;
+          });
+
+          updateStandbyColorPicker();
+      }
+
+      function setupStandbyColorControls() {
+          const picker = document.getElementById('standby-color-picker');
+          const offToggle = document.getElementById('standby-off-toggle');
+          if (!picker || !offToggle) return;
+
+          picker.addEventListener('input', () => {
+              const hex = picker.value.slice(1);
+              const values = {
+                  r: parseInt(hex.slice(0, 2), 16),
+                  g: parseInt(hex.slice(2, 4), 16),
+                  b: parseInt(hex.slice(4, 6), 16)
+              };
+
+              Object.entries(values).forEach(([name, value]) => {
+                  const number = standbyChannelInput(name);
+                  if (!number) return;
+                  number.value = value;
+                  const range = number.nextElementSibling;
+                  if (range?.type === 'range') range.value = value;
+              });
+          });
+
+          ['r', 'g', 'b'].forEach((name) => {
+              const number = standbyChannelInput(name);
+              const range = number?.nextElementSibling;
+              number?.addEventListener('input', updateStandbyColorPicker);
+              range?.addEventListener('input', updateStandbyColorPicker);
+          });
+
+          offToggle.addEventListener('change', refreshStandbyControls);
+          refreshStandbyControls();
+      }
+
       function toggleAnalogNetworkOptions() {
           const isAnalog = document.getElementById('ledType')?.value === "3";
+          document.getElementById('analog-calibration-link').style.display = isAnalog ? 'block' : 'none';
+          document.getElementById('legacy-calibration').style.display = isAnalog && guidedActive ? 'none' : 'block';
+          document.getElementById('output-preview-panel').style.display = isAnalog ? 'none' : '';
           const ethernetOption = document.getElementById('ethernetOption');
           const ethernetToggle = document.getElementById('ethernet-enabled-toggle');
+          const analogDemoSection = document.getElementById('analogDemoSection');
           if (ethernetOption) {
               ethernetOption.style.display = isAnalog ? 'block' : 'none';
           }
@@ -1278,6 +1563,69 @@ details summary[role="button"]:focus {
               if (!isAnalog) {
                   ethernetToggle.checked = false;
               }
+          }
+          if (analogDemoSection) {
+              analogDemoSection.style.display = isAnalog ? 'block' : 'none';
+          }
+      }
+
+      function setAnalogDemoStatus(message, isError = false) {
+          const status = document.getElementById('analog_demo_status');
+          if (!status) return;
+          status.style.display = 'block';
+          status.textContent = message;
+          status.setAttribute('aria-invalid', isError ? 'true' : 'false');
+      }
+
+      async function refreshDemo() {
+          clearTimeout(demoRefresh);
+          try {
+              const response = await fetch('/api/analog_demo',{cache:'no-store'});
+              if (!response.ok) throw new Error('HTTP ' + response.status);
+              const demo = await response.json();
+              if (demo.active) {
+                  document.getElementById('analogDemoSection').open = true;
+                  document.getElementById('analog_demo_mode').value = demo.mode;
+                  document.getElementById('analog_demo_period').value = demo.periodMs;
+                  setAnalogDemoStatus('Demo running. Stop it to resume playback.');
+                  demoRefresh = setTimeout(refreshDemo, 5000);
+              } else setAnalogDemoStatus('Demo stopped.');
+          } catch (error) { setAnalogDemoStatus('Could not check demo status. ' + error.message, true); }
+      }
+      async function startAnalogDemo() {
+          if (!document.getElementById('analog_demo_period').reportValidity()) return;
+          const mode = document.getElementById('analog_demo_mode')?.value || '1';
+          const period = document.getElementById('analog_demo_period')?.value || '3000';
+          const body = new URLSearchParams({ mode, periodMs: period });
+          setAnalogDemoStatus('Starting analog PWM demo...');
+
+          try {
+              const res = await fetch('/api/analog_demo', { method: 'POST', body });
+              if (!res.ok) {
+                  throw new Error(`HTTP ${res.status}`);
+              }
+              setAnalogDemoStatus('Demo running for up to one minute. Stop to resume playback.');
+              clearTimeout(demoRefresh);
+              demoRefresh = setTimeout(refreshDemo, 5000);
+          }
+          catch (err) {
+              setAnalogDemoStatus(`Analog PWM demo failed: ${err.message}`, true);
+          }
+      }
+
+      async function stopAnalogDemo() {
+          clearTimeout(demoRefresh);
+          setAnalogDemoStatus('Stopping analog PWM demo...');
+
+          try {
+              const res = await fetch('/api/analog_demo_stop', { method: 'POST' });
+              if (!res.ok) {
+                  throw new Error(`HTTP ${res.status}`);
+              }
+              setAnalogDemoStatus('Analog PWM demo stopped. Normal output can resume.');
+          }
+          catch (err) {
+              setAnalogDemoStatus(`Stop failed: ${err.message}`, true);
           }
       }
 
@@ -1439,10 +1787,14 @@ details summary[role="button"]:focus {
 
       document.querySelector('form[action="/save_config"]').addEventListener('submit', async (e) => {
           e.preventDefault();
-          const f = e.target, btn = f.querySelector('button');
+          if (!configLoaded || (typeof isUpdating !== 'undefined' && isUpdating)) return;
+          const f = e.target, btn = f.querySelector('button[type="submit"]');
 
           try {
               const formData = new FormData(f);
+              for (const input of f.querySelectorAll('input[type=checkbox][name]')) {
+                  if (!input.disabled) formData.set(input.name,input.checked ? '1' : '0');
+              }
 
               formData.append("segments", cfgSegments.flatMap(seg => [seg.data, seg.clock, seg.startIndex]).join(","));
 
@@ -1454,11 +1806,16 @@ details summary[role="button"]:focus {
               btn.setAttribute('aria-busy', 'true');
 
               const res = await fetch(f.action, { method: 'POST', body: new URLSearchParams(formData) });
-              if (res.ok) {
-                  const data = await res.json();
-                  showToast(data.status === 'reboot');
+              if (!res.ok) throw new Error(await res.text());
+              const data = await res.json();
+              if (f.elements.adminPassword.value || f.elements.removePassword.checked) {
+                  f.elements.adminPassword.value = '';
+                  f.elements.removePassword.checked = false;
+                  document.getElementById('access-state').textContent = 'Access changed. Reload to verify your login.';
               }
-          } catch (err) { alert("Error!"); }
+              loadStatus.textContent = 'Settings saved.';
+              showToast(data.status === 'reboot');
+          } catch (err) { alert(err.message); }
 
           btn.setAttribute('aria-busy', 'false');
       });
@@ -1527,13 +1884,47 @@ function setupPinValidator() {
         const isAnalog = els.type.value == "3";
         const analogPinMap = document.getElementById('analogPinMap');
 
+        const numLedsLabel = document.getElementById('numLedsLabel');
+        const numLedsInput = numLedsLabel?.querySelector('input[name="numLeds"]');
+        const analogAverageControls = document.getElementById('analogAverageControls');
+        const disableAnalogAveraging = document.getElementById('disableAnalogAveraging');
+
+        const updateAnalogAveragingState = () => {
+            if (!numLedsInput || !disableAnalogAveraging) return;
+
+            if (disableAnalogAveraging.checked) {
+                numLedsInput.value = 0;
+                numLedsInput.readOnly = true;
+                numLedsInput.setAttribute('aria-describedby', 'analogAverageControls');
+                return;
+            }
+
+            numLedsInput.readOnly = false;
+            numLedsInput.min = 2;
+            numLedsInput.removeAttribute('aria-describedby');
+            if ((parseInt(numLedsInput.value, 10) || 0) < 2) {
+                numLedsInput.value = 2;
+            }
+        };
+
         if (isAnalog) {
             els.segContainer.innerHTML = '';
             els.addSegBtn.style.display = 'none';
             els.addSegBtn.onclick = null;
-            const numLedsLabel = document.getElementById('numLedsLabel');
             if (numLedsLabel && numLedsLabel.firstChild) {
-                numLedsLabel.firstChild.textContent = 'Input zones to average ';
+                numLedsLabel.firstChild.textContent = 'Firmware averaging zones ';
+            }
+            if (numLedsInput) {
+                numLedsInput.min = 0;
+                numLedsInput.step = 1;
+            }
+            if (disableAnalogAveraging) {
+                disableAnalogAveraging.checked = (parseInt(numLedsInput?.value, 10) || 0) <= 1;
+                disableAnalogAveraging.onchange = updateAnalogAveragingState;
+                updateAnalogAveragingState();
+            }
+            if (analogAverageControls) {
+                analogAverageControls.style.display = 'block';
             }
             if (analogPinMap) {
                 analogPinMap.style.display = 'block';
@@ -1541,9 +1932,23 @@ function setupPinValidator() {
             return;
         }
 
-        const numLedsLabel = document.getElementById('numLedsLabel');
         if (numLedsLabel && numLedsLabel.firstChild) {
             numLedsLabel.firstChild.textContent = 'Number of LEDs ';
+        }
+        if (numLedsInput) {
+            numLedsInput.min = 1;
+            numLedsInput.readOnly = false;
+            numLedsInput.removeAttribute('aria-describedby');
+            if ((parseInt(numLedsInput.value, 10) || 0) < 1) {
+                numLedsInput.value = 1;
+            }
+        }
+        if (disableAnalogAveraging) {
+            disableAnalogAveraging.checked = false;
+            disableAnalogAveraging.onchange = null;
+        }
+        if (analogAverageControls) {
+            analogAverageControls.style.display = 'none';
         }
 
         if (analogPinMap) {
@@ -1866,12 +2271,23 @@ function updateCorrectedOutputPreview(params) {
         if (params.get('rgbToWhiteConversion') !== '0' && outW === 0 && outWw === 0 && outCw === 0) {
             const sharedWhite = Math.min(outR, outG, outB);
             const maxRgb = Math.max(outR, outG, outB);
+            const diff = maxRgb - sharedWhite;
             const threshold = getNumberParam(params, 'cctNeutralThreshold', 24);
-            if ((maxRgb - sharedWhite) <= threshold) {
-                outW = scaledChannel(sharedWhite, params.get('outputWhite'));
-                outR -= sharedWhite;
-                outG -= sharedWhite;
-                outB -= sharedWhite;
+            const feather = getNumberParam(params, 'cctNeutralFeather', 16);
+            // Feathered extraction (mirrors firmware): full inside the
+            // threshold, fading to none across the feather band above it.
+            let weight = 0;
+            if (diff <= threshold) {
+                weight = 1;
+            } else if (feather > 0 && diff < threshold + feather) {
+                weight = (threshold + feather - diff) / feather;
+            }
+            if (weight > 0) {
+                const extracted = sharedWhite * weight;
+                outW = scaledChannel(extracted, params.get('outputWhite'));
+                outR -= extracted;
+                outG -= extracted;
+                outB -= extracted;
             }
         }
 
@@ -1923,6 +2339,7 @@ function collectTuningParams() {
         outputBlueToRed: getTuningValue('outputBlueToRed'),
         outputBlueToGreen: getTuningValue('outputBlueToGreen'),
         cctNeutralThreshold: document.querySelector('[name="cctNeutralThreshold"]')?.value || '24',
+        cctNeutralFeather: document.querySelector('[name="cctNeutralFeather"]')?.value || '16',
         cctWarmKelvin: document.querySelector('[name="cctWarmKelvin"]')?.value || '3000',
         cctColdKelvin: document.querySelector('[name="cctColdKelvin"]')?.value || '6500',
         cctTargetKelvin: document.querySelector('[name="cctTargetKelvin"]')?.value || '6500',
@@ -2026,7 +2443,7 @@ function setupTuningControls() {
     });
 
     document.querySelector('[name="rgbToWhiteConversion"]')?.addEventListener('change', scheduleCorrectedPreview);
-    document.querySelectorAll('[name="cctNeutralThreshold"], [name="cctWarmKelvin"], [name="cctColdKelvin"], [name="cctTargetKelvin"]').forEach((control) => {
+    document.querySelectorAll('[name="cctNeutralThreshold"], [name="cctNeutralFeather"], [name="cctWarmKelvin"], [name="cctColdKelvin"], [name="cctTargetKelvin"]').forEach((control) => {
         control.addEventListener('input', scheduleCorrectedPreview);
     });
     document.getElementById('reset-output-tuning')?.addEventListener('click', resetOutputTuning);
@@ -2146,12 +2563,11 @@ function promptSwitchToAP() {
                 body: params
             });
 
-            if (res.ok) {
-                const data = await res.json();
-                showToast(data.status === 'reboot');
-            }
+            if (!res.ok) throw new Error(await res.text());
+            const data = await res.json();
+            showToast(data.status === 'reboot');
         } catch (err) {
-            alert("Error!");
+            alert(err.message);
         } finally {
             dialog.close();
             dialog.remove();
@@ -2212,7 +2628,7 @@ async function scanWifi() {
     if (res.status === 200) {
         const nets = await res.json();
 
-        let html = '<option value="">-- Select network --</option>';
+        const options = [new Option('-- Select network --', '')];
 
         if (Array.isArray(nets)){
             nets.sort((a, b) => b.rssi - a.rssi).forEach(n => {
@@ -2221,14 +2637,14 @@ async function scanWifi() {
                             n.rssi > -70  ? 'good'      :
                             n.rssi > -80  ? 'fair'      :
                                             'poor';
-                html += `<option value="${n.ssid}">${n.ssid} (${n.rssi} dBm – ${q})</option>`;
+                options.push(new Option(n.ssid + ' (' + n.rssi + ' dBm – ' + q + ')', n.ssid));
             });
         }
 
-        html += '<option value="CUSTOM">Custom SSID...</option>';
+        options.push(new Option('Custom SSID...', 'CUSTOM'));
 
         const prev = select.value;
-        select.innerHTML = html;
+        select.replaceChildren(...options);
 
         if (prev) select.value = prev;
 
@@ -2277,6 +2693,7 @@ function setupWifi() {
 // ota.js
 let otaFirmwareUrl = "";
 let otaSelectedFirmware = "";
+let otaDigest = "";
 let localV = "";
 let remoteV = "";
 let updateCase = null;
@@ -2319,6 +2736,56 @@ function buildFirmwareDownloadUrl(version, fileName) {
     return `${firmwareDownloadBaseUrl}/${encodeURIComponent(version)}/${encodeURIComponent(fileName)}`;
 }
 
+function uploadPrompt(message, expected) {
+    if (expected && compareVersions(cfgDeviceVersion, expected) <= 0) return message;
+    return message + ' Export this lamp’s guided profile first. Earlier firmware can discard saved calibration, especially when using legacy corrections.';
+}
+
+async function verifyRestart(expected, status, lostResponse = false) {
+    // Keep this page alive even if the old firmware comes back after a failed boot.
+    status.innerText = lostResponse ? 'Upload response lost. Checking the running version…' :
+        'Upload accepted. Waiting for the controller to restart…';
+    document.getElementById('ota_progress').style.display = 'none';
+    document.getElementById('reload-after-ota').hidden = false;
+    settingsForm.querySelectorAll('input, select, button').forEach(el => { el.disabled = true; });
+    document.getElementById('reload-after-ota').disabled = false;
+    let running;
+    for (const delay of [3000, 5000, 8000, 12000, 15000, 15000, 15000, 15000]) {
+        await new Promise(resolve => setTimeout(resolve, delay));
+        let stats;
+        try {
+            const res = await fetch('/api/stats', {cache:'no-store',signal:AbortSignal.timeout(4000)});
+            if (!res.ok) continue;
+            stats = await res.json();
+        } catch { continue; } // Controller may still be booting or connecting to Wi-Fi.
+        if (!stats?.VERSION) continue;
+        running = stats.VERSION;
+        if (expected && expected !== running) {
+            status.innerText = `Expected ${expected}, but ${running} is running. The update may have failed or rolled back.`;
+            return;
+        }
+        status.innerText = `Running ${running}. ${stats.OTA || 'Check Stats for startup details.'}`;
+        if (!stats.OTA_PENDING) return;
+    }
+    status.innerText = running ? `Running ${running}. Startup verification is still pending. Check Stats.` :
+        'Could not confirm the installed version. Reconnect to the lamp and check Stats before retrying.';
+}
+
+// The QuinLED revision belongs to the base version. Only a trailing
+// alpha/beta/rc marks a prerelease of that revision.
+function compareVersions(a, b) {
+    const parse = version => {
+        const match = /-(alpha|beta|rc)\.?(\d*)$/i.exec(version);
+        return match
+            ? [version.slice(0, match.index), match[1].toLowerCase(), Number(match[2])]
+            : [version, 'stable', 0];
+    };
+    const [baseA, stageA, numberA] = parse(a);
+    const [baseB, stageB, numberB] = parse(b);
+    return Math.sign(baseA.localeCompare(baseB, 'en', {numeric: true}) ||
+        stageA.localeCompare(stageB, 'en') || numberA - numberB);
+}
+
 async function checkFirmwareUpdates() {
     const statusArea = document.getElementById('ota_status_area');
     const statusText = document.getElementById('ota_status_text');
@@ -2356,14 +2823,14 @@ async function checkFirmwareUpdates() {
     }
 
     const allowPreRelease = (channel === 'testing');
-    const validReleases = releases.filter(r => allowPreRelease || !r.prerelease);
+    const validReleases = releases.filter(r => !r.draft && (allowPreRelease || !r.prerelease));
 
     if (validReleases.length === 0) {
         statusText.innerText = "No suitable releases found on this channel.";
         return;
     }
 
-    const latest = validReleases[0];
+    const latest = validReleases.reduce((a, b) => compareVersions(a.tag_name, b.tag_name) >= 0 ? a : b);
 
     let archSuffix = cfgBoardArchitecture.toLowerCase();
 
@@ -2375,30 +2842,15 @@ async function checkFirmwareUpdates() {
         return;
     } else {
         otaSelectedFirmware = asset.name;
+        otaDigest = (asset.digest || '').replace(/^sha256:/i, '');
         console.log(`ℹ️ Using firmware: ${otaSelectedFirmware}`);
     }
 
-    function compareVersions(v1, v2) {
-        if (v1 === v2 || !v1 || !v2 || v1 === "0.0.0" || v2 === "0.0.0") return 0;
-
-        const parse = v => {
-            const [ver, suf] = v.split('-', 2);
-            return { n: ver.split('.').map(Number), s: suf || "" };
-        };
-
-        const d1 = parse(v1), d2 = parse(v2);
-
-        for (let i = 0; i < 3; i++) {
-            const n1 = d1.n[i] || 0, n2 = d2.n[i] || 0;
-            if (n1 !== n2) return n1 > n2 ? 1 : -1;
-        }
-
-        if (!d1.s || !d2.s) return d1.s.localeCompare(d2.s) * -1;
-
-        return d1.s.localeCompare(d2.s, undefined, { numeric: true });
+    localV = typeof cfgDeviceVersion !== 'undefined' ? cfgDeviceVersion : "";
+    if (!localV || localV === "0.0.0") {
+        statusText.innerText = "Cannot determine the installed version.";
+        return;
     }
-
-    localV = typeof cfgDeviceVersion !== 'undefined' ? cfgDeviceVersion : "0.0.0";
     remoteV = latest.tag_name;
     updateCase = compareVersions(localV, remoteV);
 
@@ -2431,7 +2883,7 @@ async function checkFirmwareUpdates() {
 async function startOtaUpdate() {
     if (!otaFirmwareUrl || !localV || !remoteV || updateCase === null) return;
 
-    const confirmed = await customConfirm(`Are you sure to ${(updateCase === 1) ? "downgrade" : "upgrade"} Hyperk ${localV} to: ${remoteV}?`);
+    const confirmed = await customConfirm(uploadPrompt(`Install Hyperk ${remoteV} over ${localV}?`, remoteV));
     if (!confirmed) return;
 
     isUpdating = true;
@@ -2451,6 +2903,7 @@ async function startOtaUpdate() {
     statusText.innerText = "Downloading firmware...";
 
     try {
+        if (!/^[a-f0-9]{64}$/i.test(otaDigest)) throw new Error("No release digest available. Use a verified manual upload.");
         const res = await fetch(otaFirmwareUrl);
         if (!res.ok) throw new Error(`Download error: ${res.status} ${res.statusText}`);
         const blob = await res.blob();
@@ -2465,6 +2918,7 @@ async function startOtaUpdate() {
         xhr.open("POST", "/ota", true);
         xhr.setRequestHeader("hyperk-ota-firmware-size", blob.size);
         xhr.setRequestHeader("hyperk-ota-firmware-name", otaSelectedFirmware);
+        xhr.setRequestHeader("hyperk-ota-sha256", otaDigest);
 
         xhr.upload.onprogress = (e) => {
             if (e.lengthComputable) {
@@ -2477,22 +2931,22 @@ async function startOtaUpdate() {
         xhr.onload = () => {
             isUpdating = false;
             if (xhr.status === 200) {
-                statusText.innerText = "✅ Update successful! Rebooting...";
-                showToast(true);
+                return verifyRestart(remoteV, statusText);
             } else {
                 statusText.innerText = `❌ Flash failed: ${xhr.responseText || xhr.statusText}`;
                 progress.style.display = 'none';
             }
             checkBtn.disabled = false;
-             if (saveConfigBtn) saveConfigBtn.disabled = false;
+             if (saveConfigBtn) saveConfigBtn.disabled = !configLoaded;
         };
 
         xhr.onerror = () => {
             isUpdating = false;
+            if (progress.value === 100) return verifyRestart(remoteV, statusText, true);
             statusText.innerText = "❌ Network error during upload. Device might have rebooted unexpectedly.";
             progress.style.display = 'none';
             checkBtn.disabled = false;
-            if (saveConfigBtn) saveConfigBtn.disabled = false;
+            if (saveConfigBtn) saveConfigBtn.disabled = !configLoaded;
         };
 
         xhr.send(formData);
@@ -2502,7 +2956,7 @@ async function startOtaUpdate() {
         statusText.innerText = `❌ Error: ${err.message}`;
         progress.style.display = 'none';
         checkBtn.disabled = false;
-        if (saveConfigBtn) saveConfigBtn.disabled = false;
+        if (saveConfigBtn) saveConfigBtn.disabled = !configLoaded;
     }
 };
 
@@ -2544,7 +2998,15 @@ async function startManualOtaUpload() {
         return;
     }
 
-    const confirmed = await customConfirm(`Upload and flash ${fileName}?`);
+    const digest = document.getElementById('ota-digest').value.trim();
+    if (digest && !/^[a-f0-9]{64}$/i.test(digest)) {
+        statusText.innerText = "Enter a 64-character SHA-256 value or clear the optional field.";
+        return;
+    }
+    const suffix = '_' + cfgBoardArchitecture + '.bin';
+    const expected = lowerFileName.endsWith(suffix.toLowerCase()) ?
+        otaFirmwareName.slice('OTA_Hyperk_'.length, -suffix.length) : '';
+    const confirmed = await customConfirm(uploadPrompt(`Upload and flash ${fileName}?`, expected));
     if (!confirmed) return;
 
     isUpdating = true;
@@ -2564,6 +3026,7 @@ async function startManualOtaUpload() {
     xhr.open("POST", "/ota", true);
     xhr.setRequestHeader("hyperk-ota-firmware-size", file.size);
     xhr.setRequestHeader("hyperk-ota-firmware-name", otaFirmwareName);
+    if (digest) xhr.setRequestHeader("hyperk-ota-sha256", digest);
 
     xhr.upload.onprogress = (e) => {
         if (e.lengthComputable) {
@@ -2576,24 +3039,24 @@ async function startManualOtaUpload() {
     xhr.onload = () => {
         isUpdating = false;
         if (xhr.status === 200) {
-            statusText.innerText = "Update successful! Rebooting...";
-            showToast(true);
+            return verifyRestart(expected, statusText);
         } else {
             statusText.innerText = `Flash failed: ${xhr.responseText || xhr.statusText}`;
             progress.style.display = 'none';
         }
         if (checkBtn) checkBtn.disabled = false;
         if (uploadBtn) uploadBtn.disabled = false;
-        if (saveConfigBtn) saveConfigBtn.disabled = false;
+        if (saveConfigBtn) saveConfigBtn.disabled = !configLoaded;
     };
 
     xhr.onerror = () => {
         isUpdating = false;
+        if (progress.value === 100) return verifyRestart(expected, statusText, true);
         statusText.innerText = "Network error during upload. Device might have rebooted unexpectedly.";
         progress.style.display = 'none';
         if (checkBtn) checkBtn.disabled = false;
         if (uploadBtn) uploadBtn.disabled = false;
-        if (saveConfigBtn) saveConfigBtn.disabled = false;
+        if (saveConfigBtn) saveConfigBtn.disabled = !configLoaded;
     };
 
     xhr.send(formData);
